@@ -748,3 +748,20 @@ class SuperadminOTP(db.Model):
     user = db.relationship('User', foreign_keys=[user_id], lazy=True)
 
 
+class UserEmailOTP(db.Model):
+    __tablename__ = 'user_email_otps'
+
+    otp_id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.user_id'), nullable=False, index=True)
+    session_nonce = db.Column(db.String(64), nullable=False)
+    otp_hash = db.Column(db.String(255), nullable=False)
+    ip_address = db.Column(db.String(45), nullable=True)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    attempts = db.Column(db.Integer, default=0, nullable=False)
+    used = db.Column(db.Boolean, default=False, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    used_at = db.Column(db.DateTime, nullable=True)
+
+    user = db.relationship('User', foreign_keys=[user_id], lazy=True)
+
+

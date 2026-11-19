@@ -1,0 +1,132 @@
+{% extends 'base.html' %}
+
+{% block title %}Verify Your Login | The Height Apartment{% endblock %}
+
+{% block content %}
+<section class="py-5 min-vh-80 d-flex align-items-center">
+  <div class="container">
+    <div class="row justify-content-center">
+      <div class="col-md-5">
+        <div class="glass-card p-5">
+          <div class="text-center mb-4">
+            <img src="{{ url_for('static', filename='images/Brandlogo.png') }}" alt="The Height Premium Apartments" class="img-fluid mb-3" style="height: 54px; object-fit: contain;">
+            <h3 class="fw-bold text-white font-serif">Verify Your Login</h3>
+            <p class="small text-muted mb-1">
+              A six-digit verification code was sent to your registered email address:
+            </p>
+            <div class="badge bg-dark border border-gold text-gold py-2 px-3 rounded-pill font-monospace small">
+              <i class="fas fa-envelope me-1"></i> <strong class="text-white">{{ masked_email }}</strong>
+            </div>
+          </div>
+
+          <!-- Flash Messages -->
+          {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+              {% for category, message in messages %}
+                <div class="alert alert-{{ category if category != 'error' else 'danger' }} alert-dismissible fade show border-0 rounded-3 small py-2 mb-3" role="alert">
+                  {{ message }}
+                  <button type="button" class="btn-close btn-close-white" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+              {% endfor %}
+            {% endif %}
+          {% endwith %}
+
+          <!-- OTP Form -->
+          <form method="POST" action="{{ url_for('auth.verify_otp') }}" id="otpForm">
+            {{ form.hidden_tag() }}
+
+            <div class="mb-4 text-center">
+              <label class="form-label small text-gold fw-bold d-block mb-2">Enter 6-Digit Code</label>
+              {{ form.otp_code(
+                class="form-control bg-dark text-white border-gold text-center font-monospace fw-bold py-2 rounded-3",
+                style="letter-spacing: 0.45em; font-size: 1.6rem;",
+                placeholder="------",
+                maxlength="6",
+                pattern="[0-9]{6}",
+                inputmode="numeric",
+                autocomplete="one-time-code",
+                autofocus=True
+              ) }}
+              {% if form.otp_code.errors %}
+                <div class="text-danger small mt-2">
+                  {% for error in form.otp_code.errors %}
+                    <div>{{ error }}</div>
+                  {% endfor %}
+                </div>
+              {% endif %}
+
+              <div class="small text-muted mt-2">
+                <i class="fas fa-clock me-1 text-gold"></i> Code expires in <span id="otpCountdown" class="fw-bold text-gold font-monospace">05:00</span>
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-gold w-100 py-2 fw-bold" id="verifyBtn">
+              <i class="fas fa-shield-alt me-2"></i> Verify &amp; Sign In
+            </button>
+          </form>
+
+          <!-- Resend & Return Controls -->
+          <div class="d-flex justify-content-between align-items-center mt-4 pt-3 border-top border-secondary border-opacity-25 small">
+            <form method="POST" action="{{ url_for('auth.resend_otp') }}" id="resendForm">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-link text-gold p-0 text-decoration-none fw-bold small" id="resendBtn">
+                <i class="fas fa-redo-alt me-1"></i> Resend Code
+              </button>
+            </form>
+
+            <a href="{{ url_for('auth.cancel_otp') }}" class="text-muted text-decoration-none small">
+              <i class="fas fa-arrow-left me-1"></i> Back to Login
+            </a>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  (function() {
+    // 5-minute countdown timer based on remaining seconds
+    var expiresRemaining = {{ expires_remaining|default(300)|int }};
+    var countdownEl = document.getElementById('otpCountdown');
+
+    function updateExpiry() {
+      if (expiresRemaining <= 0) {
+        countdownEl.textContent = 'Expired';
+        countdownEl.classList.remove('text-gold');
+        countdownEl.classList.add('text-danger');
+        return;
+      }
+      var minutes = Math.floor(expiresRemaining / 60);
+      var seconds = expiresRemaining % 60;
+      countdownEl.textContent = (minutes < 10 ? '0' : '') + minutes + ':' + (seconds < 10 ? '0' : '') + seconds;
+      expiresRemaining--;
+      setTimeout(updateExpiry, 1000);
+    }
+    updateExpiry();
+
+    // Resend cooldown timer
+    var resendCooldown = {{ resend_cooldown|default(0)|int }};
+    var resendBtn = document.getElementById('resendBtn');
+
+    if (resendCooldown > 0) {
+      resendBtn.disabled = true;
+      resendBtn.classList.add('opacity-50');
+
+      function updateResend() {
+        if (resendCooldown <= 0) {
+          resendBtn.disabled = false;
+          resendBtn.classList.remove('opacity-50');
+          resendBtn.innerHTML = '<i class="fas fa-redo-alt me-1"></i> Resend Code';
+          return;
+        }
+        resendBtn.innerHTML = '<i class="fas fa-clock me-1"></i> Resend in ' + resendCooldown + 's';
+        resendCooldown--;
+        setTimeout(updateResend, 1000);
+      }
+      updateResend();
+    }
+  })();
+</script>
+{% endblock %}

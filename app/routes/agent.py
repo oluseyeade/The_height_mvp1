@@ -57,8 +57,8 @@ def init_agent_routes(app):
             db.session.add(agent)
             db.session.commit()
 
-            # Automatically authenticate newly registered agent session
-            login_user(user)
+            # Agent registration submitted - do not auto-authenticate.
+            # Require standard email/password + email OTP verification.
 
             # Trigger SuperAdmin Notification for New Agent Registration
             from app.services import NotificationService
@@ -101,8 +101,8 @@ def init_agent_routes(app):
             except Exception as e:
                 current_app.logger.warning(f"Async email thread creation failed: {e}")
 
-            flash(f'Dear {user.full_name}, your registration has been received.', 'success')
-            return redirect(url_for('agents.agent_portal_registered', registered='1', agent_name=user.full_name, agent_code=agent.agent_code))
+            flash(f'Dear {user.full_name}, your registration has been received successfully! Please log in to complete your secure email verification.', 'success')
+            return redirect(url_for('auth.login'))
         else:
             flash(msg, 'danger')
             return redirect(url_for('agents.agent_portal'))

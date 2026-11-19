@@ -518,3 +518,12 @@ a:hover {
   line-height: 1.4;
 }
 
+/* Scoped Readability Adjustments */
+#why-us .text-muted {
+  color: var(--text-light) !important;
+}
+
+#corporate-form .step-counter + div .text-muted {
+  color: var(--text-light) !important;
+}
+

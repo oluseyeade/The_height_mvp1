@@ -1388,3 +1388,245 @@ class Superadmin2FAService:
             return False, "Invalid verification code."
 
 
+class EmailOTPService:
+    @staticmethod
+    def get_trusted_client_ip(req=None):
+        """
+        Extracts verified client IP using ProxyFix configuration.
+        Validates syntax against ipaddress parser (IPv4 or IPv6) and never trusts
+        arbitrary unverified client headers directly.
+        """
+        import ipaddress
+        from flask import request
+        target_req = req or request
+        if not target_req:
+            return '127.0.0.1'
+
+        raw_ip = getattr(target_req, 'remote_addr', None)
+        if not raw_ip:
+            return '127.0.0.1'
+
+        try:
+            return str(ipaddress.ip_address(str(raw_ip).strip()))
+        except (ValueError, AttributeError):
+            return '127.0.0.1'
+
+    @staticmethod
+    def check_rate_limits(user_id, client_ip=None):
+        """
+        Enforces persistent multi-tier rate limiting:
+        1. 60-second cooldown between resends per user.
+        2. Max 5 OTP requests per user per 15-minute sliding window.
+        3. Max 10 OTP requests per client IP per 15-minute sliding window.
+        4. Max 10 cumulative failed verification attempts per account per 15-minute window.
+        """
+        from datetime import datetime, timedelta
+        from app.models import UserEmailOTP
+        from app.extensions import db
+
+        now = datetime.utcnow()
+        window_start = now - timedelta(minutes=15)
+
+        # 1. 60-second cooldown per user
+        last_otp = UserEmailOTP.query.filter_by(user_id=user_id).order_by(UserEmailOTP.created_at.desc()).first()
+        if last_otp:
+            elapsed = (now - last_otp.created_at).total_seconds()
+            if elapsed < 60:
+                cooldown_rem = int(60 - elapsed)
+                return False, f"Please wait {cooldown_rem} seconds before requesting a new verification code."
+
+        # 2. Account generation limit: max 5 requests per 15 minutes
+        user_gen_count = UserEmailOTP.query.filter(
+            UserEmailOTP.user_id == user_id,
+            UserEmailOTP.created_at >= window_start
+        ).count()
+        if user_gen_count >= 5:
+            return False, "Too many verification code requests for this account. Please wait 15 minutes before trying again."
+
+        # 3. IP generation limit: max 10 requests per IP per 15 minutes
+        if client_ip and client_ip != '127.0.0.1':
+            ip_gen_count = UserEmailOTP.query.filter(
+                UserEmailOTP.ip_address == client_ip,
+                UserEmailOTP.created_at >= window_start
+            ).count()
+            if ip_gen_count >= 10:
+                return False, "Too many verification code requests from your network. Please try again later."
+
+        # 4. Cumulative account failed attempts limit: max 10 failed attempts across all OTPs per 15 minutes
+        total_failed_attempts = db.session.query(
+            db.func.coalesce(db.func.sum(UserEmailOTP.attempts), 0)
+        ).filter(
+            UserEmailOTP.user_id == user_id,
+            UserEmailOTP.created_at >= window_start
+        ).scalar()
+        if total_failed_attempts >= 10:
+            return False, "Account temporarily locked due to excessive failed attempts. Please try again in 15 minutes."
+
+        return True, "Rate limits satisfied."
+
+    @staticmethod
+    def generate_otp(user_id, client_ip=None, session_nonce=None):
+        """
+        Generates and dispatches a cryptographically secure 6-digit email OTP.
+        Uses transactional locking on the User row to guarantee that previous OTPs
+        are invalidated and the new OTP created atomically, without race conditions.
+        """
+        import secrets
+        from datetime import datetime, timedelta
+        from werkzeug.security import generate_password_hash
+        from flask import current_app, render_template
+        from flask_mail import Message
+        from app.models import User, UserEmailOTP
+        from app.extensions import db, mail
+
+        client_ip = client_ip or EmailOTPService.get_trusted_client_ip()
+
+        try:
+            # Row-level lock on the User record to serialize concurrent generation requests
+            user = db.session.query(User).filter_by(user_id=user_id).with_for_update().one_or_none()
+            if not user:
+                return None, False, "User not found."
+
+            # Rate limit and cooldown verification
+            ok, limit_msg = EmailOTPService.check_rate_limits(user_id, client_ip)
+            if not ok:
+                db.session.rollback()
+                return None, False, limit_msg
+
+            # Atomically invalidate any active unused OTP for this user
+            UserEmailOTP.query.filter_by(user_id=user_id, used=False).update({'used': True})
+            db.session.flush()
+
+            # Cryptographically secure 6-digit random code
+            digits = '0123456789'
+            otp_code = ''.join(secrets.choice(digits) for _ in range(6))
+            otp_hash = generate_password_hash(otp_code)
+            expires_at = datetime.utcnow() + timedelta(minutes=5)
+            nonce = session_nonce or secrets.token_urlsafe(32)
+
+            otp_record = UserEmailOTP(
+                user_id=user_id,
+                session_nonce=nonce,
+                otp_hash=otp_hash,
+                ip_address=client_ip,
+                expires_at=expires_at,
+                attempts=0,
+                used=False,
+                created_at=datetime.utcnow()
+            )
+            db.session.add(otp_record)
+            db.session.commit()
+        except Exception as e:
+            db.session.rollback()
+            current_app.logger.error(f"[AUTH_OTP] Database error generating OTP for user_id={user_id}: {str(e)}")
+            return None, False, "An internal error occurred while generating your verification code. Please try again."
+
+        # Dispatch OTP via Flask-Mail
+        try:
+            default_sender = current_app.config.get('MAIL_DEFAULT_SENDER', 'notifications@theheightapartment.com')
+            email_msg = Message(
+                subject='Your Verification Code — The Height',
+                recipients=[user.email],
+                sender=default_sender
+            )
+            email_msg.html = render_template('emails/login_otp.html', user=user, otp_code=otp_code)
+            email_msg.body = (
+                f"Hello {user.full_name},\n\n"
+                f"Your six-digit verification code is: {otp_code}\n\n"
+                f"This code will expire in 5 minutes.\n"
+                f"Never share this verification code with anyone.\n\n"
+                f"The Height Premium Apartments & Suites"
+            )
+
+            mail.send(email_msg)
+            current_app.logger.info(f"[AUTH_OTP] Email OTP successfully dispatched for user_id={user_id}.")
+            return otp_record, True, "Verification code sent successfully."
+
+        except Exception as mail_err:
+            current_app.logger.error(f"[AUTH_OTP] Mail delivery failed for user_id={user_id}: {str(mail_err)}")
+            # Immediately invalidate the generated OTP on delivery failure so no active unused OTP lingers
+            try:
+                otp_record.used = True
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+
+            return None, False, "We were unable to deliver your verification code. Please check your network and try again."
+
+    @staticmethod
+    def verify_otp(user_id, input_otp, session_nonce=None):
+        """
+        Verifies a user-submitted 6-digit OTP against active database records.
+        Validates format, expiry, max attempts (5 per OTP), cumulative lockout (10 per account),
+        and session nonce binding.
+        """
+        from datetime import datetime, timedelta
+        from werkzeug.security import check_password_hash
+        from flask import current_app
+        from app.models import UserEmailOTP
+        from app.extensions import db
+
+        if not input_otp or len(str(input_otp).strip()) != 6 or not str(input_otp).strip().isdigit():
+            return False, "Invalid verification code format. Enter a 6-digit numeric code."
+
+        input_otp = str(input_otp).strip()
+        now = datetime.utcnow()
+        window_start = now - timedelta(minutes=15)
+
+        # Cumulative account-wide lockout check across all OTPs in the last 15 minutes
+        total_failed_attempts = db.session.query(
+            db.func.coalesce(db.func.sum(UserEmailOTP.attempts), 0)
+        ).filter(
+            UserEmailOTP.user_id == user_id,
+            UserEmailOTP.created_at >= window_start
+        ).scalar()
+
+        if total_failed_attempts >= 10:
+            current_app.logger.warning(f"[AUTH_OTP] Verification blocked: Account-wide lockout active for user_id={user_id}.")
+            return False, "Account temporarily locked due to excessive failed attempts. Please try again in 15 minutes."
+
+        # Fetch latest active OTP for this user
+        query = UserEmailOTP.query.filter_by(user_id=user_id, used=False)
+        if session_nonce:
+            query = query.filter_by(session_nonce=session_nonce)
+
+        otp_record = query.order_by(UserEmailOTP.created_at.desc()).with_for_update().first()
+
+        if not otp_record:
+            current_app.logger.warning(f"[AUTH_OTP] Verification failed: No active code for user_id={user_id}.")
+            return False, "No active verification code found. Please request a new code."
+
+        # Check expiration
+        if now > otp_record.expires_at:
+            otp_record.used = True
+            db.session.commit()
+            current_app.logger.warning(f"[AUTH_OTP] Verification failed: Expired code for user_id={user_id}.")
+            return False, "Verification code has expired. Please request a new code."
+
+        # Check per-OTP attempt limit (5 attempts)
+        if otp_record.attempts >= 5:
+            otp_record.used = True
+            db.session.commit()
+            current_app.logger.warning(f"[AUTH_OTP] Verification failed: Max attempts exceeded for OTP id={otp_record.otp_id}.")
+            return False, "Maximum verification attempts exceeded. Code invalidated. Please request a new code."
+
+        # Increment attempt counter
+        otp_record.attempts += 1
+
+        if check_password_hash(otp_record.otp_hash, input_otp):
+            otp_record.used = True
+            otp_record.used_at = datetime.utcnow()
+            db.session.commit()
+            current_app.logger.info(f"[AUTH_OTP] Verification SUCCESS for user_id={user_id}.")
+            return True, "Verification successful."
+        else:
+            if otp_record.attempts >= 5:
+                otp_record.used = True
+                db.session.commit()
+                current_app.logger.warning(f"[AUTH_OTP] Incorrect OTP attempt #{otp_record.attempts}.Invalidation triggered for OTP id={otp_record.otp_id}.")
+                return False, "Maximum verification attempts exceeded. Code invalidated. Please request a new code."
+
+            db.session.commit()
+            remaining = 5 - otp_record.attempts
+            current_app.logger.warning(f"[AUTH_OTP] Incorrect OTP attempt #{otp_record.attempts}for user_id={user_id}.{remaining} remaining.")
+            return False, f"Invalid verification code. {remaining} attempt(s) remaining."

@@ -1,9 +1,40 @@
-from flask import render_template, request, flash, redirect, url_for
+import secrets
+from datetime import datetime
+from urllib.parse import urlsplit
+from flask import render_template, request, flash, redirect, url_for, session
 from flask_login import login_user, logout_user, login_required, current_user
-from app.forms import LoginForm, RegisterForm
-from app.services import UserService
+from app.forms import LoginForm, RegisterForm, OTPVerifyForm
+from app.services import UserService, EmailOTPService
+from app.models import User, UserEmailOTP, Agent
+from app.extensions import db
 
 user_service = UserService()
+
+def is_safe_redirect(target):
+    """
+    Validates that redirect target is strictly a relative local path,
+    preventing open redirect vulnerabilities.
+    """
+    if not target or not isinstance(target, str):
+        return False
+    target = target.strip()
+    parsed = urlsplit(target)
+    return parsed.netloc == '' and parsed.scheme == '' and target.startswith('/') and not target.startswith('//')
+
+def mask_email(email_str):
+    """
+    Masks user email for safe rendering on verification views (e.g. j***e@example.com).
+    """
+    if not email_str or '@' not in email_str:
+        return '***@***.***'
+    parts = email_str.split('@', 1)
+    name = parts[0]
+    domain = parts[1]
+    if len(name) <= 2:
+        masked_name = name[0] + '*'
+    else:
+        masked_name = name[0] + '*' * (len(name) - 2) + name[-1]
+    return f"{masked_name}@{domain}"
 
 def init_auth_routes(app):
     @app.route('/auth/login', methods=['GET', 'POST'], endpoint='auth.login')
@@ -15,18 +46,184 @@ def init_auth_routes(app):
         if form.validate_on_submit():
             user, msg = user_service.authenticate(form.email.data, form.password.data)
             if user:
+                # 1. Enforce active account status
+                if getattr(user, 'status', 'active') != 'active':
+                    flash('Your account is currently inactive. Please contact support.', 'danger')
+                    return render_template('auth/login.html', form=form)
+
+                # 2. Prevent SuperAdmin / Admin from using the Customer/Agent portal
                 if getattr(user, 'is_superadmin', False) or getattr(user, 'is_admin', False):
                     flash('Please use the administrator login portal.', 'danger')
                     return render_template('auth/login.html', form=form)
 
-                login_user(user, remember=form.remember.data)
-                flash(f'Successfully logged in. Welcome back, {user.full_name}!', 'success')
-                next_page = request.args.get('next')
-                return redirect(next_page or url_for('public.index'))
+                # 3. Explicitly confirm Customer or Agent role
+                role_name = user.role.role_name if user.role else ''
+                if role_name not in ['Customer', 'Agent']:
+                    flash('Access denied. Invalid account role.', 'danger')
+                    return render_template('auth/login.html', form=form)
+
+                # 4. Initiate Email OTP Authentication (DO NOT call login_user yet)
+                session_nonce = secrets.token_urlsafe(32)
+                session['auth_pending_user_id'] = user.user_id
+                session['auth_pending_nonce'] = session_nonce
+                session['auth_pending_remember'] = bool(form.remember.data)
+                session['auth_pending_time'] = datetime.utcnow().timestamp()
+
+                next_page = request.args.get('next') or request.form.get('next')
+                session['auth_pending_next'] = next_page if is_safe_redirect(next_page) else ''
+
+                # Generate and dispatch 6-digit OTP
+                otp_record, sent_ok, otp_msg = EmailOTPService.generate_otp(
+                    user_id=user.user_id,
+                    session_nonce=session_nonce
+                )
+
+                if not sent_ok:
+                    # Clean up pending session state on generation/delivery failure
+                    session.pop('auth_pending_user_id', None)
+                    session.pop('auth_pending_nonce', None)
+                    session.pop('auth_pending_remember', None)
+                    session.pop('auth_pending_time', None)
+                    session.pop('auth_pending_next', None)
+                    flash(otp_msg, 'danger')
+                    return render_template('auth/login.html', form=form)
+
+                flash('Credentials verified. A 6-digit verification code has been sent to your registered email.', 'info')
+                return redirect(url_for('auth.verify_otp'))
             else:
                 flash(msg, 'danger')
 
         return render_template('auth/login.html', form=form)
+
+    @app.route('/auth/verify-otp', methods=['GET', 'POST'], endpoint='auth.verify_otp')
+    def verify_otp():
+        if current_user.is_authenticated:
+            return redirect(url_for('public.index'))
+
+        pending_user_id = session.get('auth_pending_user_id')
+        pending_nonce = session.get('auth_pending_nonce')
+        pending_time = session.get('auth_pending_time')
+
+        # Session timeout guard (10 minutes max pending window)
+        if not pending_user_id or not pending_nonce or not pending_time or (datetime.utcnow().timestamp() - pending_time > 600):
+            session.pop('auth_pending_user_id', None)
+            session.pop('auth_pending_nonce', None)
+            session.pop('auth_pending_remember', None)
+            session.pop('auth_pending_time', None)
+            session.pop('auth_pending_next', None)
+            flash('Verification session expired or not found. Please log in again.', 'warning')
+            return redirect(url_for('auth.login'))
+
+        user = User.query.get(pending_user_id)
+        if not user or user.status != 'active' or (user.role and user.role.role_name not in ['Customer', 'Agent']):
+            session.pop('auth_pending_user_id', None)
+            session.pop('auth_pending_nonce', None)
+            session.pop('auth_pending_remember', None)
+            session.pop('auth_pending_time', None)
+            session.pop('auth_pending_next', None)
+            flash('Invalid authentication session. Please log in again.', 'danger')
+            return redirect(url_for('auth.login'))
+
+        form = OTPVerifyForm()
+
+        # Calculate remaining expiry and cooldown for UI display
+        last_otp = UserEmailOTP.query.filter_by(
+            user_id=user.user_id,
+            session_nonce=pending_nonce,
+            used=False
+        ).order_by(UserEmailOTP.created_at.desc()).first()
+
+        now = datetime.utcnow()
+        expires_remaining = max(0, int((last_otp.expires_at - now).total_seconds())) if last_otp else 0
+        resend_cooldown = max(0, int(60 - (now - last_otp.created_at).total_seconds())) if last_otp else 0
+
+        if form.validate_on_submit():
+            otp_code = form.otp_code.data.strip()
+            ok, v_msg = EmailOTPService.verify_otp(
+                user_id=user.user_id,
+                input_otp=otp_code,
+                session_nonce=pending_nonce
+            )
+
+            if ok:
+                # Retrieve preserved session properties
+                remember = session.pop('auth_pending_remember', False)
+                next_page = session.pop('auth_pending_next', '')
+
+                # Clear pending authentication session keys
+                session.pop('auth_pending_user_id', None)
+                session.pop('auth_pending_nonce', None)
+                session.pop('auth_pending_time', None)
+
+                # Authenticate user session
+                login_user(user, remember=remember)
+                user.last_login = datetime.utcnow()
+                try:
+                    db.session.commit()
+                except Exception:
+                    db.session.rollback()
+
+                flash(f'Successfully logged in. Welcome back, {user.full_name}!', 'success')
+
+                # Safe role-based redirect
+                if is_safe_redirect(next_page):
+                    return redirect(next_page)
+                elif user.is_agent:
+                    agent = Agent.query.filter_by(user_id=user.user_id).first()
+                    if agent:
+                        return redirect(url_for('agents.dashboard'))
+                    return redirect(url_for('agents.agent_portal'))
+                else:
+                    return redirect(url_for('public.index'))
+            else:
+                flash(v_msg, 'danger')
+
+        return render_template(
+            'auth/verify_otp.html',
+            form=form,
+            masked_email=mask_email(user.email),
+            expires_remaining=expires_remaining,
+            resend_cooldown=resend_cooldown
+        )
+
+    @app.route('/auth/resend-otp', methods=['POST'], endpoint='auth.resend_otp')
+    def resend_otp():
+        if current_user.is_authenticated:
+            return redirect(url_for('public.index'))
+
+        pending_user_id = session.get('auth_pending_user_id')
+        pending_nonce = session.get('auth_pending_nonce')
+
+        if not pending_user_id or not pending_nonce:
+            flash('No active verification session. Please log in.', 'warning')
+            return redirect(url_for('auth.login'))
+
+        user = User.query.get(pending_user_id)
+        if not user or user.status != 'active':
+            flash('Account not found or inactive. Please log in.', 'danger')
+            return redirect(url_for('auth.login'))
+
+        otp_record, sent_ok, msg = EmailOTPService.generate_otp(
+            user_id=user.user_id,
+            session_nonce=pending_nonce
+        )
+
+        if sent_ok:
+            flash('A new verification code has been sent to your email.', 'success')
+        else:
+            flash(msg, 'danger')
+
+        return redirect(url_for('auth.verify_otp'))
+
+    @app.route('/auth/cancel-otp', methods=['GET', 'POST'], endpoint='auth.cancel_otp')
+    def cancel_otp():
+        session.pop('auth_pending_user_id', None)
+        session.pop('auth_pending_nonce', None)
+        session.pop('auth_pending_remember', None)
+        session.pop('auth_pending_time', None)
+        session.pop('auth_pending_next', None)
+        flash('Login cancelled.', 'info')
+        return redirect(url_for('auth.login'))
 
     @app.route('/auth/register', methods=['GET', 'POST'], endpoint='auth.register')
     def register():
