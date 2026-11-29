@@ -6,6 +6,22 @@ from app.extensions import db, migrate, login_manager, csrf, mail
 
 _startup_audit_logged = False
 
+
+def _is_cli_execution():
+    """Returns True when invoked via Flask CLI (e.g. Railway preDeployCommand 'flask db upgrade')."""
+    if os.getenv("FLASK_CLI_MODE") == "1":
+        return True
+    argv = [str(a).lower() for a in (sys.argv or [])]
+    if not argv:
+        return False
+    prog = os.path.basename(argv[0])
+    if prog in ('flask', 'flask.exe') or ('-m' in argv and 'flask' in argv):
+        cli_verbs = {'db', 'init-db', 'seed-db', 'expire-stale-bookings', 'routes', 'shell'}
+        if any(v in argv for v in cli_verbs):
+            return True
+    return False
+
+
 def create_app(config_name=None):
     global _startup_audit_logged
 
@@ -16,9 +32,14 @@ def create_app(config_name=None):
         os.getenv("RAILWAY_ENVIRONMENT_NAME") is not None or
         os.getenv("RAILWAY_SERVICE_ID") is not None
     )
+    is_cli_exec = _is_cli_execution()
 
     if is_railway:
         if config_name and str(config_name).lower().strip() == 'testing':
+            if not is_cli_exec:
+                raise RuntimeError(
+                    "Security violation: refusing to load TestingConfig in Railway production web runtime."
+                )
             config_class = config['testing']
         else:
             config_class = config['production']
@@ -29,8 +50,51 @@ def create_app(config_name=None):
         config_class = config.get(config_name, config['default'])
 
     app.config.from_object(config_class)
+    app.config['IS_RAILWAY_RUNTIME'] = is_railway
+    app.config['IS_CLI_EXECUTION'] = is_cli_exec
 
-    
+    # Resolve active storage backend from runtime environment if explicitly set
+    raw_storage_backend = os.getenv("STORAGE_BACKEND")
+    if raw_storage_backend is not None and raw_storage_backend.strip():
+        active_storage_backend = raw_storage_backend.strip().lower()
+        app.config['STORAGE_BACKEND'] = active_storage_backend
+    else:
+        active_storage_backend = str(app.config.get('STORAGE_BACKEND') or 'local').strip().lower()
+
+    # Require verified Railway Persistent Volume for web runtime on Railway (never during CLI/preDeployCommand or tests).
+    # When STORAGE_BACKEND='local' on Railway production web runtime, never allow env overrides (e.g. 'false' or '')
+    # to disable mandatory persistent volume verification.
+    is_railway_prod_web = is_railway and not app.config.get('TESTING', False) and not is_cli_exec
+    raw_req_vol = os.getenv("REQUIRE_PERSISTENT_MEDIA_VOLUME")
+    if is_railway_prod_web and active_storage_backend == 'local':
+        app.config['REQUIRE_PERSISTENT_MEDIA_VOLUME'] = True
+    elif is_cli_exec:
+        app.config['REQUIRE_PERSISTENT_MEDIA_VOLUME'] = False
+    elif raw_req_vol is not None and raw_req_vol.strip() != '':
+        app.config['REQUIRE_PERSISTENT_MEDIA_VOLUME'] = raw_req_vol.strip().lower() in ('1', 'true', 'yes', 'on')
+    else:
+        app.config['REQUIRE_PERSISTENT_MEDIA_VOLUME'] = is_railway_prod_web
+
+    # Non-root security guard for Railway web runtime (POSIX)
+    if (
+        is_railway
+        and not app.config.get('TESTING', False)
+        and not is_cli_exec
+        and hasattr(os, 'geteuid')
+        and os.geteuid() == 0
+    ):
+        raise RuntimeError(
+            "Security violation: refusing to run web application as root (UID 0). "
+            "Drop privileges to appuser (UID 10001) via gosu entrypoint."
+        )
+
+    # Set Pillow decompression-bomb limit once at startup (thread-safe; never mutated per request)
+    try:
+        from PIL import Image as PILImage
+        PILImage.MAX_IMAGE_PIXELS = 40_000_000
+    except Exception:
+        pass
+
     # Ensure upload directory exists
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 
@@ -48,7 +112,13 @@ def create_app(config_name=None):
         print(f"[OK] PAYSTACK_SECRET_KEY exists: {'Yes' if app.config.get('PAYSTACK_SECRET_KEY') else 'No'}")
         print(f"[OK] PAYSTACK_PUBLIC_KEY exists: {'Yes' if app.config.get('PAYSTACK_PUBLIC_KEY') else 'No'}")
         print(f"[OK] Database URI configured: {'Yes' if app.config.get('SQLALCHEMY_DATABASE_URI') else 'No'}")
-        print(f"[OK] MAIL configuration loaded: {'Yes' if app.config.get('MAIL_SERVER') and app.config.get('MAIL_USERNAME') else 'No'}")
+        mail_ready = bool(
+            app.config.get('MAIL_SERVER')
+            and app.config.get('MAIL_USERNAME')
+            and app.config.get('MAIL_PASSWORD')
+            and not (app.config.get('MAIL_USE_SSL') and app.config.get('MAIL_USE_TLS'))
+        )
+        print(f"[OK] MAIL configuration loaded: {'Yes' if mail_ready else 'No (incomplete or conflicting SMTP settings)'}")
         print("========================================================================")
 
     # Configure ProxyFix Middleware for Railway Reverse Proxy Load Balancers
@@ -94,6 +164,58 @@ def create_app(config_name=None):
         response.headers['X-XSS-Protection'] = '1; mode=block'
         response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
         return response
+
+    # Defense-in-depth static upload guard: block direct unauthenticated /static/ access
+    # to sensitive legacy payment-proof, receipt, and private-media directories while
+    # preserving public apartment photos (/static/uploads/properties/), agent referral
+    # QR codes (/static/qrcodes/), and standard static assets (/static/images/, css, js).
+    _BLOCKED_STATIC_PREFIXES = (
+        'uploads/payment_proofs',
+        'uploads/receipts',
+        'uploads/private_uploads',
+        'private_uploads',
+    )
+
+    @app.before_request
+    def block_sensitive_static_paths():
+        import posixpath
+        from urllib.parse import unquote
+        from flask import request, Response
+
+        def _norm_rel(raw_val):
+            val = str(raw_val or '')
+            for _ in range(2):
+                decoded = unquote(val)
+                if decoded == val:
+                    break
+                val = decoded
+            val = val.replace('\\', '/')
+            return posixpath.normpath('/' + val).lstrip('/').lower()
+
+        candidates = []
+        if request.endpoint == 'static' and request.view_args:
+            candidates.append(_norm_rel(request.view_args.get('filename', '')))
+
+        static_prefix = (app.static_url_path or '/static').rstrip('/').lower()
+        norm_req = '/' + _norm_rel(request.path)
+        if static_prefix and (norm_req == static_prefix or norm_req.startswith(static_prefix + '/')):
+            rel_from_path = norm_req[len(static_prefix):].lstrip('/')
+            candidates.append(rel_from_path)
+
+        for rel in candidates:
+            for blocked in _BLOCKED_STATIC_PREFIXES:
+                if rel == blocked or rel.startswith(blocked + '/'):
+                    return Response(
+                        'Access denied.',
+                        status=403,
+                        mimetype='text/plain',
+                        headers={
+                            'Cache-Control': 'private, no-store, no-cache, must-revalidate',
+                            'Pragma': 'no-cache',
+                            'Expires': '0',
+                            'X-Content-Type-Options': 'nosniff',
+                        },
+                    )
 
     # Session Referral Capture Hook with Strict Request URL Scope
     @app.before_request
@@ -141,6 +263,33 @@ def create_app(config_name=None):
             return jsonify({'success': False, 'message': msg}), 400
         flash(msg, 'danger')
         return redirect(request.referrer or url_for('public.index'))
+
+    # Global 413 Request Entity Too Large Handler (Multi-Image Upload Protection)
+    from werkzeug.exceptions import RequestEntityTooLarge
+    @app.errorhandler(RequestEntityTooLarge)
+    def handle_request_too_large(e):
+        from flask import request, jsonify, flash, redirect, url_for
+        max_mb = max(1, int((app.config.get('MAX_CONTENT_LENGTH') or (48 * 1024 * 1024)) / (1024 * 1024)))
+        msg = f'Total upload size exceeds the maximum allowed request limit of {max_mb} MB (max 8 MB per photograph).'
+        is_ajax = request.is_json or request.headers.get('Accept') == 'application/json' or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        if is_ajax:
+            return jsonify({'success': False, 'message': msg}), 413
+        flash(msg, 'danger')
+        return redirect(request.referrer or url_for('public.index'))
+
+    # Non-fatal startup media storage readiness check (web runtime only; CLI/preDeployCommand exempted)
+    if not app.config.get('TESTING', False) and not app.config.get('IS_CLI_EXECUTION', False):
+        try:
+            with app.app_context():
+                from app.services import ApartmentService
+                storage_ready, storage_code = ApartmentService.verify_persistent_media_storage(create_dirs=True)
+                if not storage_ready:
+                    app.logger.error(
+                        f"[MEDIA] Persistent media storage is NOT ready on startup (reason={storage_code}). "
+                        f"Private media reads/writes will fail closed until volume is mounted and writable."
+                    )
+        except Exception as storage_init_err:
+            app.logger.error(f"[MEDIA] Startup storage verification raised {type(storage_init_err).__name__}.")
 
     # Register all routes cleanly without Blueprints
     from app.routes import init_routes

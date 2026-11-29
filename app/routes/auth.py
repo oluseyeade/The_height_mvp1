@@ -1,10 +1,10 @@
 import secrets
 from datetime import datetime
 from urllib.parse import urlsplit
-from flask import render_template, request, flash, redirect, url_for, session
+from flask import render_template, request, flash, redirect, url_for, session, current_app
 from flask_login import login_user, logout_user, login_required, current_user
-from app.forms import LoginForm, RegisterForm, OTPVerifyForm
-from app.services import UserService, EmailOTPService
+from app.forms import LoginForm, RegisterForm, OTPVerifyForm, ForgotPasswordForm, ResetPasswordForm
+from app.services import UserService, EmailOTPService, EmailService, PasswordResetService
 from app.models import User, UserEmailOTP, Agent
 from app.extensions import db
 
@@ -13,11 +13,14 @@ user_service = UserService()
 def is_safe_redirect(target):
     """
     Validates that redirect target is strictly a relative local path,
-    preventing open redirect vulnerabilities.
+    preventing open redirect vulnerabilities (blocks external schemes,
+    protocol-relative //, backslash /\\ tricks, and CR/LF injection).
     """
     if not target or not isinstance(target, str):
         return False
     target = target.strip()
+    if '\\' in target or '\r' in target or '\n' in target:
+        return False
     parsed = urlsplit(target)
     return parsed.netloc == '' and parsed.scheme == '' and target.startswith('/') and not target.startswith('//')
 
@@ -43,24 +46,26 @@ def init_auth_routes(app):
             return redirect(url_for('public.index'))
 
         form = LoginForm()
+        raw_next = request.args.get('next') or request.form.get('next')
+        safe_next = raw_next.strip() if is_safe_redirect(raw_next) else ''
         if form.validate_on_submit():
             user, msg = user_service.authenticate(form.email.data, form.password.data)
             if user:
                 # 1. Enforce active account status
                 if getattr(user, 'status', 'active') != 'active':
                     flash('Your account is currently inactive. Please contact support.', 'danger')
-                    return render_template('auth/login.html', form=form)
+                    return render_template('auth/login.html', form=form, next_url=safe_next)
 
                 # 2. Prevent SuperAdmin / Admin from using the Customer/Agent portal
                 if getattr(user, 'is_superadmin', False) or getattr(user, 'is_admin', False):
                     flash('Please use the administrator login portal.', 'danger')
-                    return render_template('auth/login.html', form=form)
+                    return render_template('auth/login.html', form=form, next_url=safe_next)
 
                 # 3. Explicitly confirm Customer or Agent role
                 role_name = user.role.role_name if user.role else ''
                 if role_name not in ['Customer', 'Agent']:
                     flash('Access denied. Invalid account role.', 'danger')
-                    return render_template('auth/login.html', form=form)
+                    return render_template('auth/login.html', form=form, next_url=safe_next)
 
                 # 4. Initiate Email OTP Authentication (DO NOT call login_user yet)
                 session_nonce = secrets.token_urlsafe(32)
@@ -68,9 +73,7 @@ def init_auth_routes(app):
                 session['auth_pending_nonce'] = session_nonce
                 session['auth_pending_remember'] = bool(form.remember.data)
                 session['auth_pending_time'] = datetime.utcnow().timestamp()
-
-                next_page = request.args.get('next') or request.form.get('next')
-                session['auth_pending_next'] = next_page if is_safe_redirect(next_page) else ''
+                session['auth_pending_next'] = safe_next
 
                 # Generate and dispatch 6-digit OTP
                 otp_record, sent_ok, otp_msg = EmailOTPService.generate_otp(
@@ -86,14 +89,14 @@ def init_auth_routes(app):
                     session.pop('auth_pending_time', None)
                     session.pop('auth_pending_next', None)
                     flash(otp_msg, 'danger')
-                    return render_template('auth/login.html', form=form)
+                    return render_template('auth/login.html', form=form, next_url=safe_next)
 
                 flash('Credentials verified. A 6-digit verification code has been sent to your registered email.', 'info')
                 return redirect(url_for('auth.verify_otp'))
             else:
                 flash(msg, 'danger')
 
-        return render_template('auth/login.html', form=form)
+        return render_template('auth/login.html', form=form, next_url=safe_next)
 
     @app.route('/auth/verify-otp', methods=['GET', 'POST'], endpoint='auth.verify_otp')
     def verify_otp():
@@ -231,6 +234,8 @@ def init_auth_routes(app):
             return redirect(url_for('public.index'))
 
         form = RegisterForm()
+        raw_next = request.args.get('next') or request.form.get('next')
+        safe_next = raw_next.strip() if is_safe_redirect(raw_next) else ''
         if form.validate_on_submit():
             user, msg = user_service.register_user(
                 full_name=form.full_name.data,
@@ -240,12 +245,106 @@ def init_auth_routes(app):
                 role_name='Customer'
             )
             if user:
+                try:
+                    EmailService.send_registration_email(user)
+                except Exception as email_err:
+                    current_app.logger.warning(
+                        f"[EMAIL] Post-registration welcome email error for user_id={user.user_id}: "
+                        f"{EmailService._sanitize_error(email_err)}"
+                    )
                 flash(f"Welcome {user.full_name}", 'success')
+                if safe_next:
+                    return redirect(url_for('auth.login', next=safe_next))
                 return redirect(url_for('auth.login'))
             else:
                 flash(msg, 'danger')
 
-        return render_template('auth/register.html', form=form)
+        return render_template('auth/register.html', form=form, next_url=safe_next)
+
+    @app.route('/auth/forgot-password', methods=['GET', 'POST'], endpoint='auth.forgot_password')
+    def forgot_password():
+        if current_user.is_authenticated:
+            return redirect(url_for('public.index'))
+
+        form = ForgotPasswordForm()
+        if form.validate_on_submit():
+            user = PasswordResetService.find_eligible_user_by_email(form.email.data)
+            if user:
+                rate_ok, _ = PasswordResetService.check_request_rate_limit(user.email)
+                if rate_ok:
+                    try:
+                        token = PasswordResetService.generate_token(user)
+                        scheme = None
+                        if (
+                            not current_app.debug
+                            and not current_app.testing
+                            and (current_app.config.get('PREFERRED_URL_SCHEME') or '').strip().lower() == 'https'
+                        ):
+                            scheme = 'https'
+                        reset_url = url_for('auth.reset_password', token=token, _external=True, _scheme=scheme)
+                        expires_minutes = max(1, PasswordResetService.get_max_age_seconds() // 60)
+                        sent_ok, _ = EmailService.send_password_reset_email(
+                            user=user,
+                            reset_url=reset_url,
+                            expires_minutes=expires_minutes
+                        )
+                        if not sent_ok:
+                            current_app.logger.warning(
+                                f"[PASSWORD_RESET] Reset email delivery failed for user_id={user.user_id}."
+                            )
+                    except Exception as reset_err:
+                        # Log exception class and user_id only; never log raw message, token, reset_url, or password
+                        current_app.logger.warning(
+                            f"[PASSWORD_RESET] Unexpected {type(reset_err).__name__} while preparing reset email "
+                            f"for user_id={user.user_id}."
+                        )
+                else:
+                    current_app.logger.info(
+                        f"[PASSWORD_RESET] Reset email request throttled for user_id={user.user_id}."
+                    )
+
+            # Uniform generic response prevents account enumeration
+            flash(
+                'If an account matching that email address exists, password reset instructions have been sent. '
+                'Please check your inbox and spam folder.',
+                'info'
+            )
+            return redirect(url_for('auth.forgot_password'))
+
+        return render_template('auth/forgot_password.html', form=form)
+
+    @app.route('/auth/reset-password/<token>', methods=['GET', 'POST'], endpoint='auth.reset_password')
+    def reset_password(token):
+        if current_user.is_authenticated:
+            return redirect(url_for('public.index'))
+
+        user, status_code, status_msg = PasswordResetService.verify_token(token)
+        if status_code != 'valid' or not user:
+            flash(status_msg, 'danger')
+            return redirect(url_for('auth.forgot_password'))
+
+        form = ResetPasswordForm()
+        if form.validate_on_submit():
+            # Re-verify token immediately prior to password write
+            user_check, post_status, post_msg = PasswordResetService.verify_token(token)
+            if post_status != 'valid' or not user_check:
+                flash(post_msg, 'danger')
+                return redirect(url_for('auth.forgot_password'))
+
+            ok, update_msg = PasswordResetService.reset_password(user_check, form.password.data)
+            if ok:
+                # Clear any stale pending OTP login state; do NOT auto-authenticate
+                session.pop('auth_pending_user_id', None)
+                session.pop('auth_pending_nonce', None)
+                session.pop('auth_pending_remember', None)
+                session.pop('auth_pending_time', None)
+                session.pop('auth_pending_next', None)
+                flash(update_msg, 'success')
+                return redirect(url_for('auth.login'))
+
+            flash(update_msg, 'danger')
+
+        return render_template('auth/reset_password.html', form=form, token=token)
 
     @app.route('/auth/logout', endpoint='auth.logout')
     @login_required

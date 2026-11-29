@@ -1,20 +1,42 @@
 from flask import render_template, request, flash, redirect, url_for
 from flask_login import current_user
-from app.decorators import admin_only
-from app.models import Booking, Inspection
-from app.services import InspectionService, BookingService
+from app.decorators import (
+    ADMIN_PERM_BOOKINGS,
+    admin_permission_required,
+    check_corporate_assignment_access,
+    deny_protected_record_access,
+)
+from app.services import AuditService, InspectionService, BookingService
 
 booking_service = BookingService()
 inspection_service = InspectionService()
 
 def init_inspection_routes(app):
     @app.route('/inspections/new/<booking_ref>', methods=['GET', 'POST'], endpoint='inspections.new_inspection')
-    @admin_only
+    @admin_permission_required(ADMIN_PERM_BOOKINGS)
     def new_inspection(booking_ref):
         booking = booking_service.get_booking_by_ref(booking_ref)
         if not booking:
             flash('Booking reference not found.', 'danger')
             return redirect(url_for('admin_panel.dashboard'))
+
+        corp_ok, linked_enq = check_corporate_assignment_access(current_user, booking)
+        if not corp_ok:
+            AuditService.record_durable_audit_event(
+                user_id=current_user.user_id,
+                action='INSPECTION_ACCESS_DENIED',
+                activity_type='SECURITY_RBAC_DENIAL',
+                module='SECURITY',
+                description=(
+                    f"Denied cross-admin corporate inspection access on '{request.path}' "
+                    f"(CORP-{linked_enq.enquiry_id}) by acting Admin #{current_user.user_id}."
+                ),
+                ip_address=request.remote_addr,
+                corporate_enquiry_id=linked_enq.enquiry_id,
+                old_status=linked_enq.status,
+                new_status=linked_enq.status,
+            )
+            return deny_protected_record_access('booking')
 
         if request.method == 'POST':
             damage_found = request.form.get('damage_found') == 'yes'

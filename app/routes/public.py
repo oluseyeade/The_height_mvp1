@@ -8,16 +8,28 @@ apt_service = ApartmentService()
 def init_public_routes(app):
     @app.route('/health', methods=['GET'], endpoint='public.health')
     def health():
-        """Production Health & Database Readiness Probe."""
+        """
+        Application & Database Liveness Probe.
+        Reports non-sensitive read/write media storage status without returning 503 solely
+        for an unmounted or read-only volume, preventing avoidable container restart loops.
+        """
         from sqlalchemy import text
         from datetime import datetime, timezone
         from app.extensions import db
 
+        read_ok, write_ok, _ = ApartmentService.verify_persistent_media_storage_status(
+            create_dirs=False,
+            use_health_cache=True,
+        )
+        media_summary = 'ready' if (read_ok and write_ok) else ('read_only' if read_ok else 'unready')
         health_status = {
             'status': 'healthy',
             'timestamp': datetime.now(timezone.utc).isoformat(),
             'environment': app.config.get('FLASK_ENV', 'production'),
             'storage_backend': app.config.get('STORAGE_BACKEND', 'local'),
+            'media_storage': media_summary,
+            'media_storage_read': 'ready' if read_ok else 'unready',
+            'media_storage_write': 'ready' if write_ok else 'unready',
             'database': 'unknown'
         }
         try:
@@ -28,6 +40,42 @@ def init_public_routes(app):
             health_status['status'] = 'unhealthy'
             health_status['database'] = 'disconnected'
             return jsonify(health_status), 503
+
+    @app.route('/ready', methods=['GET'], endpoint='public.ready')
+    def ready():
+        """
+        Application Readiness Probe.
+        Returns 200 only when database connectivity AND required persistent media storage
+        (both read and write availability) are verified ready. Exposes no secrets or paths.
+        """
+        from sqlalchemy import text
+        from datetime import datetime, timezone
+        from app.extensions import db
+
+        db_ok = False
+        try:
+            db.session.execute(text('SELECT 1'))
+            db_ok = True
+        except Exception:
+            db_ok = False
+
+        read_ok, write_ok, _ = ApartmentService.verify_persistent_media_storage_status(
+            create_dirs=False,
+            use_health_cache=False,
+        )
+        media_summary = 'ready' if (read_ok and write_ok) else ('read_only' if read_ok else 'unready')
+        overall_ready = db_ok and read_ok and write_ok
+        payload = {
+            'status': 'ready' if overall_ready else 'unready',
+            'timestamp': datetime.now(timezone.utc).isoformat(),
+            'database': 'connected' if db_ok else 'disconnected',
+            'media_storage': media_summary,
+            'media_storage_read': 'ready' if read_ok else 'unready',
+            'media_storage_write': 'ready' if write_ok else 'unready',
+        }
+        resp = jsonify(payload)
+        resp.headers['Cache-Control'] = 'no-store'
+        return resp, (200 if overall_ready else 503)
         
 
 

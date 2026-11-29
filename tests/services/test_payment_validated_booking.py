@@ -404,17 +404,35 @@ class PaymentValidatedBookingTestCase(unittest.TestCase):
             self.assertNotEqual(b2.apartment_id, b1.apartment_id)
 
     def test_13_success_route_protection(self):
+        from app.models import Role, User
         apt = Apartment.query.first()
         today = datetime.utcnow().date()
+        cust_role = Role.query.filter_by(role_name='Customer').first()
+        owner = User(
+            full_name='Guard Tester',
+            email='guard@example.com',
+            phone='08011223344',
+            role_id=cust_role.role_id,
+            status='active'
+        )
+        owner.set_password('TestPass123!')
+        db.session.add(owner)
+        db.session.commit()
+
         booking, _ = self.booking_service.create_booking(
             apartment_id=apt.apartment_id,
             check_in_date=today + timedelta(days=70),
             check_out_date=today + timedelta(days=72),
             guest_name='Guard Tester',
             guest_email='guard@example.com',
-            guest_phone='08011223344'
+            guest_phone='08011223344',
+            user_id=owner.user_id
         )
-        
+
+        with self.client.session_transaction() as sess:
+            sess['_user_id'] = str(owner.user_id)
+            sess['_fresh'] = True
+
         resp = self.client.get(f'/bookings/success/{booking.booking_ref}')
         self.assertEqual(resp.status_code, 302)
         self.assertIn(f'/bookings/detail/{booking.booking_ref}', resp.location)

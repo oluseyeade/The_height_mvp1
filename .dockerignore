@@ -1,7 +1,12 @@
-# Environment & Secret files
+# Environment, Credentials & Secret files (CRITICAL)
 .env
 .env.*
 !.env.example
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Git repository
 .git
@@ -14,17 +19,35 @@ venv/
 env/
 ENV/
 
-# Python caches
+# Python caches & Test artifacts
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 .pytest_cache/
+.coverage
+htmlcov/
+tests/
 
-# Local development / temporary files
-scratch/
-*.log
+# Database Backups, SQL Dumps & Local DB Files (CRITICAL)
+backups/
+*.sql
+*.sql.gz
+*.dump
+*.bak
+*.db
+*.sqlite
+*.sqlite3
 instance/
+private_uploads/
+
+# Local development / temporary audit files
+docker-compose.yml
+scratch/
+*.tmp
+/h
+*.log
+logs/
 .vscode/
 .idea/
 

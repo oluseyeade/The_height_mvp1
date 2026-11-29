@@ -45,22 +45,42 @@
         </thead>
         <tbody>
           {% if receipt.payment and receipt.payment.booking %}
-          {% set caution_val = (receipt.payment.booking.caution_fee or 50000.00)|float %}
+          {% set b_obj = receipt.payment.booking %}
+          {% set is_corp_rcpt = (b_obj.source or '')|lower in ['corporate', 'management_corporate'] %}
+          {% set caution_val = (b_obj.caution_fee or 50000.00)|float %}
           {% set total_paid_val = (receipt.payment.amount or 0.0)|float %}
-          {% set accommodation_val = (total_paid_val - caution_val) if total_paid_val > caution_val else ((receipt.payment.booking.final_amount or receipt.payment.booking.total_price or 0.0)|float) %}
+          {% set net_room_val = (b_obj.final_amount if b_obj.final_amount is not none else ((total_paid_val - caution_val) if total_paid_val > caution_val else (b_obj.total_price or 0.0)))|float %}
+          {% set discount_val = (b_obj.discount_amount or 0.0)|float %}
+          {% set gross_room_val = (b_obj.total_price or (net_room_val + discount_val))|float %}
           <tr>
             <td>
-              <strong>{{ receipt.payment.booking.apartment.title if receipt.payment.booking.apartment else 'Luxury Suite' }} (Accommodation Amount)</strong>
-              <div class="small text-muted">Ref: {{ receipt.payment.booking.booking_ref }} · Check-In: {{ receipt.payment.booking.check_in.strftime('%d %b %Y') }} to {{ receipt.payment.booking.check_out.strftime('%d %b %Y') }}</div>
+              <strong>{{ b_obj.apartment.title if b_obj.apartment else 'Luxury Suite' }} &mdash; Gross Accommodation Amount</strong>
+              <div class="small text-muted">Ref: {{ b_obj.booking_ref }} · Check-In: {{ b_obj.check_in.strftime('%d %b %Y') }} to {{ b_obj.check_out.strftime('%d %b %Y') }}</div>
             </td>
             <td>
-              {{ receipt.payment.booking.check_in.strftime('%d %b %Y') }} to {{ receipt.payment.booking.check_out.strftime('%d %b %Y') }}
+              {{ b_obj.check_in.strftime('%d %b %Y') }} to {{ b_obj.check_out.strftime('%d %b %Y') }}
             </td>
-            <td class="text-end fw-bold text-white">₦{{ "{:,.2f}".format(accommodation_val) }}</td>
+            <td class="text-end fw-bold text-white">₦{{ "{:,.2f}".format(gross_room_val) }}</td>
           </tr>
           <tr>
             <td>
-              <strong>Refundable Caution Fee</strong>
+              <strong>{% if is_corp_rcpt %}Negotiated Accommodation Discount{% else %}Accommodation Discount{% endif %}</strong>
+              <div class="small text-muted">Applied strictly to accommodation rate (caution fee excluded)</div>
+            </td>
+            <td>N/A</td>
+            <td class="text-end fw-bold text-info">-₦{{ "{:,.2f}".format(discount_val) }}</td>
+          </tr>
+          <tr>
+            <td>
+              <strong>Net Accommodation Amount (Accommodation Revenue)</strong>
+              <div class="small text-muted">Gross Accommodation minus Discount</div>
+            </td>
+            <td>N/A</td>
+            <td class="text-end fw-bold text-white">₦{{ "{:,.2f}".format(net_room_val) }}</td>
+          </tr>
+          <tr>
+            <td>
+              <strong>Refundable Caution Fee (Held Separately &mdash; Non-Revenue Deposit)</strong>
               <div class="small text-gold font-sans">Refundable after checkout inspection subject to applicable terms &amp; conditions</div>
             </td>
             <td>N/A</td>

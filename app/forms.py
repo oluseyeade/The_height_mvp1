@@ -23,3 +23,27 @@ class OTPVerifyForm(FlaskForm):
         Regexp(r'^\d{6}$', message='Verification code must contain digits only.')
     ])
     submit = SubmitField('Verify & Sign In')
+
+
+class ForgotPasswordForm(FlaskForm):
+    email = StringField(
+        'Email Address',
+        filters=[lambda x: x.strip() if isinstance(x, str) else x],
+        validators=[
+            DataRequired(message='Please enter your email address.'),
+            Email(message='Please enter a valid email address.')
+        ]
+    )
+    submit = SubmitField('Send Password Reset Link')
+
+
+class ResetPasswordForm(FlaskForm):
+    password = PasswordField('New Password', validators=[
+        DataRequired(message='Please enter a new password.'),
+        Length(min=6, message='Password must be at least 6 characters long.')
+    ])
+    confirm_password = PasswordField('Confirm New Password', validators=[
+        DataRequired(message='Please confirm your new password.'),
+        EqualTo('password', message='Passwords must match.')
+    ])
+    submit = SubmitField('Update Password')

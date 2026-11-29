@@ -71,6 +71,9 @@
             <option value="confirmed" {% if status_filter == 'confirmed' %}selected{% endif %}>Confirmed</option>
             <option value="checked_in" {% if status_filter == 'checked_in' %}selected{% endif %}>Checked In</option>
             <option value="checked_out" {% if status_filter == 'checked_out' %}selected{% endif %}>Checked Out</option>
+            <option value="completed" {% if status_filter == 'completed' %}selected{% endif %}>Completed</option>
+            <option value="expired" {% if status_filter == 'expired' %}selected{% endif %}>Expired</option>
+            <option value="conflict_review" {% if status_filter == 'conflict_review' %}selected{% endif %}>Conflict Review</option>
             <option value="cancelled" {% if status_filter == 'cancelled' %}selected{% endif %}>Cancelled</option>
           </select>
         </div>
@@ -81,7 +84,11 @@
             <option value="ALL" {% if payment_status_filter == 'ALL' or not payment_status_filter %}selected{% endif %}>All Payment Statuses</option>
             <option value="PENDING_PAYMENT" {% if payment_status_filter == 'PENDING_PAYMENT' %}selected{% endif %}>Pending Payment</option>
             <option value="VERIFIED" {% if payment_status_filter == 'VERIFIED' %}selected{% endif %}>Verified / Paid</option>
+            <option value="VERIFIED_CONFLICT" {% if payment_status_filter == 'VERIFIED_CONFLICT' %}selected{% endif %}>Verified — Conflict Review</option>
+            <option value="PAYMENT_FAILED" {% if payment_status_filter == 'PAYMENT_FAILED' %}selected{% endif %}>Payment Failed</option>
             <option value="FAILED" {% if payment_status_filter == 'FAILED' %}selected{% endif %}>Failed</option>
+            <option value="TIMED_OUT" {% if payment_status_filter == 'TIMED_OUT' %}selected{% endif %}>Timed Out</option>
+            <option value="CANCELLED" {% if payment_status_filter == 'CANCELLED' %}selected{% endif %}>Cancelled</option>
             <option value="REFUNDED" {% if payment_status_filter == 'REFUNDED' %}selected{% endif %}>Refunded</option>
           </select>
         </div>
@@ -487,12 +494,42 @@
                   </td>
 
                   <td>
-                    {% if b.payment_status in ['VERIFIED', 'PAID', 'verified', 'paid'] %}
+                    {% set p_stat_u = (b.payment_status or '')|upper %}
+                    {% set pns = namespace(has_dup=false, has_pending_proof=false, verified_rc=None) %}
+                    {% for pm_item in b.payments %}
+                      {% if pm_item.status == 'duplicate_charge' or pm_item.verification_status == 'duplicate_review' %}
+                        {% set pns.has_dup = true %}
+                      {% endif %}
+                      {% if pm_item.payment_method == 'bank_transfer' and pm_item.status == 'pending' and pm_item.payment_proof_path %}
+                        {% set pns.has_pending_proof = true %}
+                      {% endif %}
+                      {% if not pns.verified_rc and pm_item.status in ['verified', 'SUCCESS', 'paid', 'PAID'] and pm_item.verification_status == 'verified' and pm_item.receipt %}
+                        {% set pns.verified_rc = pm_item.receipt %}
+                      {% endif %}
+                    {% endfor %}
+
+                    {% if p_stat_u in ['VERIFIED', 'PAID', 'SUCCESS'] %}
                       <span class="badge bg-success font-monospace px-2 py-1"><i class="fas fa-check-circle me-1"></i> Paid / Verified</span>
-                    {% elif b.payment_status in ['FAILED', 'failed'] %}
-                      <span class="badge bg-danger font-monospace px-2 py-1"><i class="fas fa-times-circle me-1"></i> Failed</span>
+                    {% elif p_stat_u == 'VERIFIED_CONFLICT' %}
+                      <span class="badge bg-danger font-monospace px-2 py-1"><i class="fas fa-exclamation-triangle me-1"></i> Verified — Conflict Review</span>
+                    {% elif p_stat_u in ['PAYMENT_FAILED', 'FAILED'] %}
+                      <span class="badge bg-danger font-monospace px-2 py-1"><i class="fas fa-times-circle me-1"></i> Payment Failed</span>
+                    {% elif p_stat_u == 'TIMED_OUT' %}
+                      <span class="badge bg-secondary font-monospace px-2 py-1"><i class="fas fa-clock me-1"></i> Timed Out</span>
+                    {% elif p_stat_u in ['CANCELLED', 'CANCELED'] %}
+                      <span class="badge bg-secondary font-monospace px-2 py-1"><i class="fas fa-ban me-1"></i> Cancelled</span>
+                    {% elif p_stat_u == 'REFUNDED' %}
+                      <span class="badge bg-info text-dark font-monospace px-2 py-1"><i class="fas fa-undo me-1"></i> Refunded</span>
                     {% else %}
                       <span class="badge bg-warning text-dark font-monospace px-2 py-1"><i class="fas fa-hourglass-half me-1"></i> Pending Payment</span>
+                    {% endif %}
+
+                    {% if pns.has_dup %}
+                      <span class="badge bg-danger font-monospace px-2 py-1 mt-1 d-inline-block"><i class="fas fa-exclamation-circle me-1"></i> Duplicate Charge Review</span>
+                    {% endif %}
+
+                    {% if pns.has_pending_proof %}
+                      <span class="badge bg-info text-dark font-monospace px-2 py-1 mt-1 d-inline-block"><i class="fas fa-file-upload me-1"></i> Proof Uploaded (Unverified)</span>
                     {% endif %}
 
                     {% if b.payment_reference %}
@@ -501,13 +538,20 @@
                   </td>
 
                   <td>
-                    {% if b.status in ['confirmed', 'CONFIRMED'] %}
+                    {% set b_stat_u = (b.status or '')|upper %}
+                    {% if b_stat_u == 'CONFIRMED' %}
                       <span class="badge bg-success text-white px-2 py-1"><i class="fas fa-check me-1"></i> Confirmed</span>
-                    {% elif b.status in ['checked_in', 'CHECKED_IN'] %}
+                    {% elif b_stat_u == 'CHECKED_IN' %}
                       <span class="badge bg-primary text-white px-2 py-1"><i class="fas fa-key me-1"></i> Checked In</span>
-                    {% elif b.status in ['checked_out', 'CHECKED_OUT'] %}
+                    {% elif b_stat_u == 'CHECKED_OUT' %}
                       <span class="badge bg-info text-dark px-2 py-1"><i class="fas fa-door-open me-1"></i> Checked Out</span>
-                    {% elif b.status in ['cancelled', 'CANCELLED'] %}
+                    {% elif b_stat_u == 'COMPLETED' %}
+                      <span class="badge bg-success text-white px-2 py-1"><i class="fas fa-check-double me-1"></i> Completed</span>
+                    {% elif b_stat_u == 'CONFLICT_REVIEW' %}
+                      <span class="badge bg-danger text-white px-2 py-1"><i class="fas fa-exclamation-triangle me-1"></i> Conflict Review</span>
+                    {% elif b_stat_u == 'EXPIRED' %}
+                      <span class="badge bg-secondary text-white px-2 py-1"><i class="fas fa-hourglass-end me-1"></i> Expired</span>
+                    {% elif b_stat_u in ['CANCELLED', 'CANCELED'] %}
                       <span class="badge bg-danger text-white px-2 py-1"><i class="fas fa-ban me-1"></i> Cancelled</span>
                     {% else %}
                       <span class="badge bg-warning text-dark px-2 py-1"><i class="fas fa-clock me-1"></i> Pending</span>
@@ -535,11 +579,9 @@
                           </button>
                         </li>
 
-                        {% set pm = b.payments[0] if b.payments else None %}
-                        {% set rc = pm.receipts[0] if pm and pm.receipts else None %}
-                        {% if rc %}
+                        {% if pns.verified_rc %}
                           <li>
-                            <a class="dropdown-item text-light" href="{{ url_for('receipts.view_receipt', receipt_number=rc.receipt_number) }}" target="_blank">
+                            <a class="dropdown-item text-light" href="{{ url_for('receipts.view_receipt', receipt_number=pns.verified_rc.receipt_number) }}" target="_blank">
                               <i class="fas fa-file-invoice text-success me-2"></i> View Receipt
                             </a>
                           </li>
@@ -590,70 +632,6 @@
 
                       </ul>
                     </div>
-
-                    <!-- View Booking Details Modal -->
-                    <div class="modal fade text-start" id="viewBookingModal{{ b.booking_id }}" tabindex="-1" aria-hidden="true">
-                      <div class="modal-dialog modal-lg modal-dialog-centered">
-                        <div class="modal-content bg-dark border-gold text-light">
-                          <div class="modal-header border-secondary">
-                            <h5 class="modal-title font-serif text-gold"><i class="fas fa-bookmark me-2"></i> Booking Audit Details: {{ b.booking_ref }}</h5>
-                            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                          </div>
-                          <div class="modal-body">
-                            <div class="row g-3">
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Guest Information</h6>
-                                <p class="mb-1"><strong>Name:</strong> {{ b.guest_name or 'N/A' }}</p>
-                                <p class="mb-1"><strong>Email:</strong> {{ b.guest_email or 'N/A' }}</p>
-                                <p class="mb-1"><strong>Phone:</strong> {{ b.guest_phone or 'N/A' }}</p>
-                                <p class="mb-1"><strong>Guests:</strong> {{ b.guest_count or 1 }} Person(s)</p>
-                                <p class="mb-1"><strong>Source:</strong> {{ b.source or 'website' }}</p>
-                              </div>
-
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Reservation &amp; Suite</h6>
-                                <p class="mb-1"><strong>Suite:</strong> {{ b.apartment.title if b.apartment else 'N/A' }}</p>
-                                <p class="mb-1"><strong>Check-in:</strong> {{ b.check_in.strftime('%A, %d %B %Y') if b.check_in else '' }}</p>
-                                <p class="mb-1"><strong>Check-out:</strong> {{ b.check_out.strftime('%A, %d %B %Y') if b.check_out else '' }}</p>
-                                <p class="mb-1"><strong>Duration:</strong> {{ num_nights }} Night(s)</p>
-                                <p class="mb-1"><strong>Status:</strong> <span class="badge bg-gold text-dark">{{ b.status }}</span></p>
-                              </div>
-
-                              <div class="col-12"><hr class="border-secondary my-2"></div>
-
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Financial Breakdown</h6>
-                                <p class="mb-1"><strong>Original Room Rate:</strong> ₦{{ "{:,.2f}".format(b.total_price or b.apartment_fee) }}</p>
-                                <p class="mb-1 text-info"><strong>Referral Discount:</strong> -₦{{ "{:,.2f}".format(b.discount_amount) }} ({{ b.discount_percentage }}%)</p>
-                                <p class="mb-1"><strong>Net Room Fee:</strong> ₦{{ "{:,.2f}".format(b.final_amount) }}</p>
-                                <p class="mb-1 text-warning"><strong>Refundable Caution Fee:</strong> ₦{{ "{:,.2f}".format(b.caution_fee or 50000.00) }}</p>
-                                <p class="mb-1 fs-5 font-monospace text-gold fw-bold"><strong>Total Paid Online:</strong> ₦{{ "{:,.2f}".format(b.total_amount or (b.final_amount + b.caution_fee)) }}</p>
-                              </div>
-
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Payment &amp; Referral Details</h6>
-                                <p class="mb-1"><strong>Payment Status:</strong> {{ b.payment_status }}</p>
-                                <p class="mb-1"><strong>Paystack Tx Ref:</strong> <code>{{ b.payment_reference or 'N/A' }}</code></p>
-                                <p class="mb-1"><strong>Referral Code:</strong> {{ b.agent.agent_code if b.agent else 'None' }}</p>
-                                <p class="mb-1"><strong>Created At:</strong> {{ b.created_at.strftime('%Y-%m-%d %H:%M:%S') if b.created_at else '' }}</p>
-                                <p class="mb-1"><strong>Verified At:</strong> {{ b.verified_at.strftime('%Y-%m-%d %H:%M:%S') if b.verified_at else 'N/A' }}</p>
-                              </div>
-
-                              {% if b.special_requests %}
-                                <div class="col-12">
-                                  <h6 class="text-gold fw-bold font-monospace mb-1">Special Requests</h6>
-                                  <div class="p-2 bg-secondary bg-opacity-20 rounded border border-secondary text-light small">{{ b.special_requests }}</div>
-                                </div>
-                              {% endif %}
-                            </div>
-                          </div>
-                          <div class="modal-footer border-secondary">
-                            <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Close</button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
                   </td>
                 </tr>
               {% endfor %}
@@ -708,4 +686,152 @@
 
   </div>
 </section>
+
+{% if bookings %}
+  {% for b in bookings %}
+    {% set num_nights = (b.check_out - b.check_in).days if b.check_in and b.check_out else 1 %}
+    <!-- View Booking Details Modal -->
+    <div class="modal fade text-start" id="viewBookingModal{{ b.booking_id }}" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content bg-dark border-gold text-light">
+          <div class="modal-header border-secondary">
+            <h5 class="modal-title font-serif text-gold"><i class="fas fa-bookmark me-2"></i> Booking Audit Details: {{ b.booking_ref }}</h5>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div class="row g-3">
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Guest Information</h6>
+                <p class="mb-1"><strong>Name:</strong> {{ b.guest_name or 'N/A' }}</p>
+                <p class="mb-1"><strong>Email:</strong> {{ b.guest_email or 'N/A' }}</p>
+                <p class="mb-1"><strong>Phone:</strong> {{ b.guest_phone or 'N/A' }}</p>
+                <p class="mb-1"><strong>Guests:</strong> {{ b.guest_count or 1 }} Person(s)</p>
+                <p class="mb-1"><strong>Source:</strong> {{ b.source or 'website' }}</p>
+              </div>
+
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Reservation &amp; Suite</h6>
+                <p class="mb-1"><strong>Suite:</strong> {{ b.apartment.title if b.apartment else 'N/A' }}</p>
+                <p class="mb-1"><strong>Check-in:</strong> {{ b.check_in.strftime('%A, %d %B %Y') if b.check_in else '' }}</p>
+                <p class="mb-1"><strong>Check-out:</strong> {{ b.check_out.strftime('%A, %d %B %Y') if b.check_out else '' }}</p>
+                <p class="mb-1"><strong>Duration:</strong> {{ num_nights }} Night(s)</p>
+                <p class="mb-1"><strong>Status:</strong> <span class="badge bg-gold text-dark">{{ b.status }}</span></p>
+              </div>
+
+              <div class="col-12"><hr class="border-secondary my-2"></div>
+
+              <div class="col-md-6">
+                {% set is_corp_modal = (b.source or '')|lower in ['corporate', 'management_corporate'] %}
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Financial Breakdown</h6>
+                <p class="mb-1"><strong>Gross Room Rate:</strong> ₦{{ "{:,.2f}".format(b.total_price or b.apartment_fee or 0) }}</p>
+                <p class="mb-1 text-info"><strong>{% if is_corp_modal %}Negotiated Corporate Discount:{% else %}Referral Discount:{% endif %}</strong> -₦{{ "{:,.2f}".format(b.discount_amount or 0) }} ({{ b.discount_percentage or 0 }}%)</p>
+                <p class="mb-1"><strong>Net Room Fee:</strong> ₦{{ "{:,.2f}".format(b.final_amount if b.final_amount is not none else (b.total_price or 0)) }}</p>
+                <p class="mb-1 text-warning"><strong>Refundable Caution Fee:</strong> ₦{{ "{:,.2f}".format(b.caution_fee or 50000.00) }}</p>
+                <p class="mb-1 fs-5 font-monospace text-gold fw-bold"><strong>{% if is_corp_modal %}Total Payable (Bank Transfer):{% else %}Total Paid Online:{% endif %}</strong> ₦{{ "{:,.2f}".format(b.total_amount or ((b.final_amount or 0) + (b.caution_fee or 50000.00))) }}</p>
+              </div>
+
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Payment &amp; Referral Details</h6>
+                <p class="mb-1"><strong>Payment Status:</strong> {{ b.payment_status }}</p>
+                <p class="mb-1"><strong>{% if is_corp_modal %}Bank Transfer Ref:{% else %}Paystack Tx Ref:{% endif %}</strong> <code>{{ b.payment_reference or 'N/A' }}</code></p>
+                <p class="mb-1"><strong>Referral Code:</strong> {{ b.agent.agent_code if b.agent else 'None' }}</p>
+                <p class="mb-1"><strong>Created At:</strong> {{ b.created_at.strftime('%Y-%m-%d %H:%M:%S') if b.created_at else '' }}</p>
+                <p class="mb-1"><strong>Verified At:</strong> {{ b.verified_at.strftime('%Y-%m-%d %H:%M:%S') if b.verified_at else 'N/A' }}</p>
+              </div>
+
+              {% if b.payments %}
+                <div class="col-12">
+                  <hr class="border-secondary my-2">
+                  <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Payment Attempts &amp; Bank Transfer Proof Verification</h6>
+                  {% for pay in b.payments %}
+                    <div class="p-3 mb-2 bg-secondary bg-opacity-10 rounded border border-secondary">
+                      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div>
+                          <strong class="font-monospace text-light">{{ pay.transaction_ref or pay.paystack_reference or ('PAY-' ~ pay.payment_id) }}</strong>
+                          <span class="small text-muted ms-2">{{ pay.payment_method }} · ₦{{ "{:,.2f}".format(pay.amount or 0) }}</span>
+                          {% if pay.verification_status %}
+                            <span class="small text-muted d-block">Verification: <code>{{ pay.verification_status }}</code>{% if pay.verified_at %} · Verified {{ pay.verified_at.strftime('%Y-%m-%d %H:%M') }}{% endif %}</span>
+                          {% endif %}
+                        </div>
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                          {% if pay.status == 'verified' and pay.verification_status == 'verified' %}
+                            <span class="badge bg-success">Verified</span>
+                          {% elif pay.verification_status in ['inventory_conflict', 'cancelled_conflict'] %}
+                            <span class="badge bg-danger">Conflict Review ({{ pay.verification_status }})</span>
+                          {% elif pay.status == 'duplicate_charge' or pay.verification_status == 'duplicate_review' %}
+                            <span class="badge bg-danger">Duplicate Charge Review</span>
+                          {% elif pay.status == 'failed' %}
+                            <span class="badge bg-danger">Failed</span>
+                          {% elif pay.status == 'expired' %}
+                            <span class="badge bg-secondary">Expired</span>
+                          {% else %}
+                            <span class="badge bg-warning text-dark">{{ pay.status }}</span>
+                          {% endif %}
+
+                          {% if pay.status == 'verified' and pay.verification_status == 'verified' and pay.receipt %}
+                            <a href="{{ url_for('receipts.view_receipt', receipt_number=pay.receipt.receipt_number) }}" target="_blank" class="btn btn-sm btn-outline-gold">
+                              <i class="fas fa-receipt me-1"></i> Receipt #{{ pay.receipt.receipt_number }}
+                            </a>
+                          {% endif %}
+                        </div>
+                      </div>
+
+                      {% if pay.payment_proof_path %}
+                        <div class="mt-2 pt-2 border-top border-secondary d-flex flex-wrap justify-content-between align-items-center gap-2">
+                          <div>
+                            <a href="{{ url_for('admin_panel.view_payment_proof', payment_id=pay.payment_id) }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-info">
+                              <i class="fas fa-file-image me-1"></i> View Uploaded Payment Proof
+                            </a>
+                            <span class="small text-muted ms-2 font-monospace">Protected Evidence #{{ pay.payment_id }}</span>
+                          </div>
+                          {% if pay.payment_method == 'bank_transfer' and pay.status == 'pending' %}
+                            <form action="{{ url_for('admin_panel.verify_bank_transfer_payment', payment_id=pay.payment_id) }}" method="POST" class="d-inline">
+                              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                              <button type="submit" class="btn btn-sm btn-success fw-bold">
+                                <i class="fas fa-check-double me-1"></i> Verify Payment Received
+                              </button>
+                            </form>
+                          {% endif %}
+                        </div>
+                      {% elif pay.payment_method == 'corporate_bank_transfer' and pay.status == 'pending' %}
+                        <div class="mt-2 pt-2 border-top border-secondary">
+                          <form action="{{ url_for('admin_panel.verify_bank_transfer_payment', payment_id=pay.payment_id) }}" method="POST" class="row g-2 align-items-end">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <div class="col-md-5">
+                              <label class="form-label small text-gold mb-1">Actual Bank Transfer Reference *</label>
+                              <input type="text" name="payment_reference" class="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. GTB-NIP-20260410" required>
+                            </div>
+                            <div class="col-md-4">
+                              <label class="form-label small text-gold mb-1">Amount Received (NGN) *</label>
+                              <input type="number" step="0.01" name="received_amount" class="form-control form-control-sm bg-dark text-white border-secondary" value="{{ '%.2f'|format(pay.amount or 0) }}" required>
+                            </div>
+                            <div class="col-md-3">
+                              <button type="submit" class="btn btn-sm btn-success fw-bold w-100">
+                                <i class="fas fa-check-double me-1"></i> Verify Corporate Bank Transfer
+                              </button>
+                            </div>
+                          </form>
+                        </div>
+                      {% endif %}
+                    </div>
+                  {% endfor %}
+                </div>
+              {% endif %}
+
+              {% if b.special_requests %}
+                <div class="col-12">
+                  <h6 class="text-gold fw-bold font-monospace mb-1">Special Requests</h6>
+                  <div class="p-2 bg-secondary bg-opacity-20 rounded border border-secondary text-light small">{{ b.special_requests }}</div>
+                </div>
+              {% endif %}
+            </div>
+          </div>
+          <div class="modal-footer border-secondary">
+            <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  {% endfor %}
+{% endif %}
 {% endblock %}

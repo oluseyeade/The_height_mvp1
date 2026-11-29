@@ -6,6 +6,11 @@
 .env
 .env.*
 !.env.example
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Byte-compiled / Python Cache
 __pycache__/
@@ -25,18 +30,29 @@ env/
 .DS_Store
 Thumbs.db
 
-# Databases & SQLite Files
+# Databases, SQL Dumps, Backups & SQLite Files (CRITICAL)
+backups/
+*.sql
+*.sql.gz
+*.dump
+*.bak
 *.db
 *.sqlite
 *.sqlite3
 the_height_apartment.db
 instance/
+private_uploads/
 
 # Application Uploads, Receipts & Generated QR Codes
 app/static/uploads/*
 !app/static/uploads/.gitkeep
 app/static/qrcodes/*
 !app/static/qrcodes/.gitkeep
+
+# Temporary Audit Files & Local Scratch Artifacts
+scratch/
+*.tmp
+/h
 
 # System & Application Log Files
 *.log

@@ -50,15 +50,26 @@
             </div>
           </div>
 
+          {% set is_corporate_booking = (booking.source or '')|lower == 'corporate' %}
+          {% set pay_status_upper = (booking.payment_status or '')|upper %}
           <div class="p-3 bg-dark border border-secondary rounded-3 mb-4">
-            <div class="d-flex justify-content-between text-muted small mb-2">
-              <span>Apartment Booking Amount:</span>
-              <span class="text-white fw-bold">₦{{ "{:,.2f}".format(apt_booking_amount) }}</span>
-            </div>
             {% if booking.discount_amount and booking.discount_amount > 0 %}
+              <div class="d-flex justify-content-between text-muted small mb-2">
+                <span>Gross Accommodation Amount:</span>
+                <span class="text-white fw-bold">₦{{ "{:,.2f}".format(booking.total_price or apt_booking_amount) }}</span>
+              </div>
               <div class="d-flex justify-content-between text-success small mb-2">
-                <span>Agent Referral Discount (3%):</span>
+                <span>{% if is_corporate_booking %}Negotiated Corporate Discount:{% else %}Agent Referral Discount (3%):{% endif %}</span>
                 <span class="fw-bold">-₦{{ "{:,.2f}".format(booking.discount_amount) }}</span>
+              </div>
+              <div class="d-flex justify-content-between text-muted small mb-2">
+                <span>Net Accommodation Amount:</span>
+                <span class="text-white fw-bold">₦{{ "{:,.2f}".format(apt_booking_amount) }}</span>
+              </div>
+            {% else %}
+              <div class="d-flex justify-content-between text-muted small mb-2">
+                <span>Apartment Booking Amount:</span>
+                <span class="text-white fw-bold">₦{{ "{:,.2f}".format(apt_booking_amount) }}</span>
               </div>
             {% endif %}
             <div class="d-flex justify-content-between text-gold small mb-2">
@@ -66,7 +77,7 @@
               <span class="fw-bold">₦{{ "{:,.2f}".format(caution_fee) }}</span>
             </div>
             <div class="d-flex justify-content-between text-gold font-monospace fs-5 fw-bold pt-2 border-top border-secondary">
-              <span>Total Payable Online:</span>
+              <span>{% if is_corporate_booking %}Total Payable (Bank Transfer):{% else %}Total Payable Online:{% endif %}</span>
               <span>₦{{ "{:,.2f}".format(total_payable_online) }}</span>
             </div>
           </div>
@@ -79,9 +90,23 @@
                   <div class="small fw-bold text-white">{{ pay.transaction_ref }}</div>
                   <div class="small text-muted">{{ pay.payment_method }} · ₦{{ "{:,.2f}".format(pay.amount) }}</div>
                 </div>
-                <span class="badge bg-{{ 'success' if pay.status == 'verified' else 'warning' }}">{{ pay.status }}</span>
+                {% if pay.status == 'verified' and pay.verification_status == 'verified' %}
+                  <span class="badge bg-success">Verified</span>
+                {% elif pay.verification_status in ['inventory_conflict', 'cancelled_conflict'] %}
+                  <span class="badge bg-danger">Verified — Under Resolution</span>
+                {% elif pay.status == 'duplicate_charge' or pay.verification_status == 'duplicate_review' %}
+                  <span class="badge bg-danger">Duplicate Charge — Under Review</span>
+                {% elif pay.status == 'failed' %}
+                  <span class="badge bg-danger">Failed</span>
+                {% elif pay.status == 'expired' %}
+                  <span class="badge bg-secondary">Expired</span>
+                {% elif pay.payment_method == 'bank_transfer' and pay.status == 'pending' and pay.payment_proof_path %}
+                  <span class="badge bg-info text-dark">Proof Uploaded — Pending Verification</span>
+                {% else %}
+                  <span class="badge bg-warning text-dark">{{ pay.status }}</span>
+                {% endif %}
               </div>
-              {% if pay.receipt %}
+              {% if pay.status == 'verified' and pay.verification_status == 'verified' and pay.receipt %}
                 <a href="{{ url_for('receipts.view_receipt', receipt_number=pay.receipt.receipt_number) }}" class="btn btn-sm btn-gold mt-2 w-100">
                   <i class="fas fa-receipt me-2"></i> View Receipt #{{ pay.receipt.receipt_number }}
                 </a>
@@ -97,11 +122,23 @@
         {% if booking.apartment and booking.apartment.status == 'available' %}
           <div class="glass-card p-5 border-gold">
             
-            {% if booking.status in ['cancelled', 'CANCELLED'] %}
+            {% if booking.payment_status == 'VERIFIED_CONFLICT' or booking.status in ['CONFLICT_REVIEW', 'conflict_review'] %}
+              <h4 class="fw-bold text-gold mb-3"><i class="fas fa-exclamation-triangle text-warning me-2"></i> Payment Received — Manual Resolution In Progress</h4>
+              <div class="alert bg-dark border-warning text-light small mb-4">
+                <i class="fas fa-shield-alt text-warning me-2"></i>
+                We have received and recorded your payment, but the requested dates became unavailable before confirmation completed. Our reservations team has been alerted for priority resolution. <strong>Please do not pay again</strong> — we will contact you shortly.
+              </div>
+            {% elif booking.status in ['cancelled', 'CANCELLED'] %}
               <h4 class="fw-bold text-gold mb-3"><i class="fas fa-times-circle text-danger me-2"></i> Reservation Cancelled</h4>
               <div class="alert bg-dark border-danger text-light small mb-4">
                 <i class="fas fa-info-circle text-danger me-2"></i>
                 This booking has been cancelled. You can select another luxury suite below.
+              </div>
+            {% elif booking.status in ['EXPIRED', 'expired'] or booking.payment_status in ['TIMED_OUT', 'timed_out'] %}
+              <h4 class="fw-bold text-gold mb-3"><i class="fas fa-hourglass-end text-warning me-2"></i> Reservation Expired</h4>
+              <div class="alert bg-dark border-secondary text-light small mb-4">
+                <i class="fas fa-clock text-warning me-2"></i>
+                This temporary reservation hold expired before payment was completed. Please start a new booking to check current suite availability.
               </div>
             {% elif booking.status in ['checked_in', 'CHECKED_IN'] %}
               <h4 class="fw-bold text-gold mb-3"><i class="fas fa-key text-success me-2"></i> Guest Checked-In</h4>
@@ -115,7 +152,14 @@
                 <i class="fas fa-award text-gold me-2"></i>
                 Thank you for staying with us!
               </div>
-            {% elif booking.payment_status in ['VERIFIED', 'verified', 'SUCCESS', 'success'] or booking.status in ['confirmed', 'CONFIRMED'] %}
+            {% elif is_corporate_booking and pay_status_upper not in ['VERIFIED', 'PAID', 'SUCCESS'] %}
+              <h4 class="fw-bold text-gold mb-3"><i class="fas fa-university text-warning me-2"></i> Corporate Booking Confirmed &mdash; Payment Pending</h4>
+              <div class="alert bg-dark border-warning text-light small mb-4">
+                <i class="fas fa-info-circle text-warning me-2"></i>
+                <strong>Booking Status:</strong> Confirmed &nbsp;|&nbsp; <strong>Payment Status:</strong> Pending Payment (Bank Transfer).<br>
+                Corporate bookings are settled exclusively via bank transfer and verified by our finance administrator. Paystack and online card checkout are disabled for corporate stays. Your official receipt will be issued once our desk confirms actual receipt of funds (including the mandatory refundable ₦{{ "{:,.2f}".format(caution_fee) }} caution fee).
+              </div>
+            {% elif booking.payment_status in ['VERIFIED', 'verified', 'SUCCESS', 'success'] or (booking.status in ['confirmed', 'CONFIRMED'] and not is_corporate_booking) %}
               <h4 class="fw-bold text-gold mb-3"><i class="fas fa-check-circle text-success me-2"></i> Reservation Verified &amp; Confirmed</h4>
               <div class="alert bg-dark border-success text-light small mb-4">
                 <i class="fas fa-shield-alt text-success me-2"></i>
@@ -127,7 +171,7 @@
                 <i class="fas fa-clock text-warning me-2"></i>
                 We are verifying your transaction with Paystack. Please stand by...
               </div>
-            {% elif booking.payment_status in ['FAILED', 'failed'] %}
+            {% elif booking.payment_status in ['PAYMENT_FAILED', 'FAILED', 'failed'] %}
               <h4 class="fw-bold text-gold mb-3"><i class="fas fa-exclamation-triangle text-danger me-2"></i> Payment Verification Failed</h4>
               <div class="alert bg-dark border-danger text-light small mb-4">
                 <i class="fas fa-info-circle text-danger me-2"></i>
@@ -159,10 +203,22 @@
             </div>
 
             <!-- SINGLE PRIMARY CALL-TO-ACTION (CTA) BUTTON BLOCK -->
-            {% if booking.status in ['cancelled', 'CANCELLED'] %}
+            {% if booking.payment_status == 'VERIFIED_CONFLICT' or booking.status in ['CONFLICT_REVIEW', 'conflict_review'] %}
+              <!-- State: Payment Received Under Manual Conflict Resolution (DO NOT PROMPT TO PAY AGAIN) -->
+              <button type="button" class="btn btn-outline-warning btn-lg w-100 py-3 fw-bold disabled" disabled>
+                <i class="fas fa-user-shield me-2"></i> Resolution In Progress — Do Not Pay Again
+              </button>
+
+            {% elif booking.status in ['cancelled', 'CANCELLED'] %}
               <!-- State: Booking Cancelled -->
               <a href="{{ url_for('apartments.list_apartments') }}" class="btn btn-gold btn-lg w-100 py-3 fw-bold shadow">
                 <i class="fas fa-redo me-2"></i> Book Again
+              </a>
+
+            {% elif booking.status in ['EXPIRED', 'expired'] or booking.payment_status in ['TIMED_OUT', 'timed_out'] %}
+              <!-- State: Reservation Expired -->
+              <a href="{{ url_for('apartments.list_apartments') }}" class="btn btn-gold btn-lg w-100 py-3 fw-bold shadow">
+                <i class="fas fa-search me-2"></i> Browse Available Suites
               </a>
 
             {% elif booking.status in ['checked_in', 'CHECKED_IN'] %}
@@ -177,7 +233,13 @@
                 <i class="fas fa-check-double me-2"></i> Booking Completed
               </a>
 
-            {% elif booking.payment_status in ['VERIFIED', 'verified', 'SUCCESS', 'success'] or booking.status in ['confirmed', 'CONFIRMED'] %}
+            {% elif is_corporate_booking and pay_status_upper not in ['VERIFIED', 'PAID', 'SUCCESS'] %}
+              <!-- State: Corporate Booking Awaiting Admin Bank Transfer Verification (NO Paystack CTA) -->
+              <button type="button" class="btn btn-outline-warning btn-lg w-100 py-3 fw-bold disabled" disabled>
+                <i class="fas fa-university me-2"></i> Corporate Bank Transfer &mdash; Payment Pending Verification
+              </button>
+
+            {% elif booking.payment_status in ['VERIFIED', 'verified', 'SUCCESS', 'success'] or (booking.status in ['confirmed', 'CONFIRMED'] and not is_corporate_booking) %}
               <!-- State: Payment Successful / Confirmed -->
               <a href="{{ url_for('bookings.success', booking_ref=booking.booking_ref) }}" class="btn btn-gold btn-lg w-100 py-3 fw-bold shadow">
                 <i class="fas fa-calendar-check me-2"></i> View Booking Details
@@ -196,7 +258,7 @@
                 <i class="fas fa-spinner fa-spin me-2"></i> Verifying Payment...
               </button>
 
-            {% elif booking.payment_status in ['FAILED', 'failed'] %}
+            {% elif booking.payment_status in ['PAYMENT_FAILED', 'FAILED', 'failed'] %}
               <!-- State: Payment Failed -->
               <form action="{{ url_for('bookings.detail', booking_ref=booking.booking_ref) }}" method="POST">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

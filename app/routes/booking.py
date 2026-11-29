@@ -1,7 +1,15 @@
 from datetime import datetime
-from flask import render_template, request, flash, redirect, url_for, jsonify, current_app
+from flask import render_template, request, flash, redirect, url_for, jsonify, current_app, make_response
 from flask_login import current_user
-from app.services import ApartmentService, BookingService, PaymentService
+from app.decorators import (
+    audit_failure_response,
+    can_access_booking,
+    deny_unauthenticated_access,
+    deny_protected_record_access,
+    is_authorized_admin_for_records,
+    user_owns_booking,
+)
+from app.services import ApartmentService, BookingService, PaymentService, AuditService
 from app.utils import get_booking_session, update_booking_session
 
 apt_service = ApartmentService()
@@ -83,6 +91,8 @@ def init_booking_routes(app):
             try:
                 check_in = datetime.strptime(check_in_str, '%Y-%m-%d').date()
                 check_out = datetime.strptime(check_out_str, '%Y-%m-%d').date()
+                if check_in < datetime.utcnow().date():
+                    errors.append("Check-in date cannot be in the past.")
                 if check_in >= check_out:
                     errors.append("Check-out date must be after check-in date.")
             except (ValueError, TypeError):
@@ -121,17 +131,90 @@ def init_booking_routes(app):
 
     @app.route('/bookings/detail/<booking_ref>', methods=['GET', 'POST'], endpoint='bookings.detail')
     def booking_detail(booking_ref):
+        # 1. Fail-closed: unauthenticated callers must never access or probe bookings
+        if not current_user.is_authenticated:
+            AuditService.record_durable_audit_event(
+                user_id=None,
+                action='BOOKING_ACCESS_DENIED',
+                activity_type='SECURITY_AUTH_DENIAL',
+                module='SECURITY',
+                description=f"Denied unauthenticated {request.method} access attempt on '{request.path}'.",
+                ip_address=request.remote_addr
+            )
+            return deny_unauthenticated_access(message='Please log in to view your reservation.')
+
         booking_service.expire_stale_pending_bookings()
         booking = booking_service.get_booking_by_ref(booking_ref)
-        if not booking:
-            flash('Booking reference not found.', 'danger')
-            return redirect(url_for('apartments.list_apartments'))
 
-        # Security Ownership Authorization Guard for Logged-In Customers
-        if current_user.is_authenticated and not (getattr(current_user, 'is_admin', False) or getattr(current_user, 'is_superadmin', False)):
-            if booking.user_id and booking.user_id != current_user.user_id and (booking.guest_email and booking.guest_email != current_user.email):
-                flash('Access denied: You do not have permission to view this reservation.', 'danger')
-                return redirect(url_for('auth.profile'))
+        allowed, is_admin_access, denied_enq = can_access_booking(current_user, booking, require_manage_bookings=True)
+        if not booking:
+            if is_admin_access:
+                flash('Booking reference not found.', 'danger')
+                return redirect(url_for('admin_panel.manage_bookings'))
+            AuditService.record_durable_audit_event(
+                user_id=current_user.user_id,
+                action='BOOKING_ACCESS_DENIED',
+                activity_type='SECURITY_IDOR_DENIAL',
+                module='SECURITY',
+                description=f"Denied booking detail request on '{request.path}' by user #{current_user.user_id}.",
+                ip_address=request.remote_addr
+            )
+            return deny_protected_record_access('booking')
+
+        if not allowed:
+            AuditService.record_durable_audit_event(
+                user_id=current_user.user_id,
+                action='BOOKING_ACCESS_DENIED',
+                activity_type='SECURITY_RBAC_DENIAL' if denied_enq else 'SECURITY_IDOR_DENIAL',
+                module='SECURITY',
+                description=(
+                    f"Denied cross-admin corporate booking detail access on '{request.path}' "
+                    f"(CORP-{denied_enq.enquiry_id}) by acting Admin #{current_user.user_id}."
+                    if denied_enq else
+                    f"Denied unauthorised {request.method} booking detail access on '{request.path}' "
+                    f"by user #{current_user.user_id}."
+                ),
+                ip_address=request.remote_addr,
+                corporate_enquiry_id=(denied_enq.enquiry_id if denied_enq else None),
+                old_status=(denied_enq.status if denied_enq else None),
+                new_status=(denied_enq.status if denied_enq else None)
+            )
+            return deny_protected_record_access('booking')
+
+        if request.method == 'POST' and is_admin_access and not user_owns_booking(current_user, booking):
+            if not is_authorized_admin_for_records(current_user, require_manage_payments=True):
+                AuditService.record_durable_audit_event(
+                    user_id=current_user.user_id,
+                    action='BOOKING_PAYMENT_ACTION_DENIED',
+                    activity_type='SECURITY_RBAC_DENIAL',
+                    module='SECURITY',
+                    description=(
+                        f"Denied payment action on '{request.path}' by acting Admin #{current_user.user_id} "
+                        f"without can_manage_payments permission."
+                    ),
+                    ip_address=request.remote_addr
+                )
+                return deny_protected_record_access('booking payment')
+
+        if is_admin_access:
+            perm_context = (
+                'role=SuperAdmin'
+                if getattr(current_user, 'is_superadmin', False)
+                else ('permission=can_manage_bookings,can_manage_payments' if request.method == 'POST' else 'permission=can_manage_bookings')
+            )
+            audit_recorded = AuditService.record_durable_audit_event(
+                user_id=current_user.user_id,
+                action='VIEW_BOOKING_DETAIL',
+                activity_type='BOOKING_ACCESS',
+                module='BOOKINGS',
+                description=(
+                    f"Acting officer #{current_user.user_id} ({current_user.full_name}) accessed Booking "
+                    f"#{booking.booking_ref} ({request.method}) under {perm_context}."
+                ),
+                ip_address=request.remote_addr
+            )
+            if not audit_recorded:
+                return audit_failure_response('booking detail', 'VIEW_BOOKING_DETAIL')
 
         # Single Source of Truth DB Availability Protection
         if booking.apartment and booking.apartment.status != 'available':
@@ -166,38 +249,117 @@ def init_booking_routes(app):
                     flash(msg or "Failed to initialize Paystack checkout. Please try again.", 'danger')
                     return redirect(url_for('bookings.detail', booking_ref=booking_ref))
             else:
-                deposit_amount = float(request.form.get('deposit_amount', total_payable_online))
+                # Server-side authoritative amount: never trust client-submitted deposit_amount
                 proof_file = request.files.get('payment_proof')
                 payment, msg = payment_service.process_bank_transfer_deposit(
                     booking_id=booking.booking_id,
-                    amount=deposit_amount,
+                    amount=total_payable_online,
                     proof_file=proof_file,
                     upload_folder=current_app.config['UPLOAD_FOLDER'],
                     user_id=user_id
                 )
 
                 if payment:
-                    flash('Deposit proof uploaded successfully! Our Finance Officer will verify your payment.', 'success')
+                    flash('Bank transfer proof uploaded successfully! Our Finance Officer will inspect and verify receipt of funds.', 'success')
                     return redirect(url_for('bookings.detail', booking_ref=booking_ref))
                 else:
                     flash(msg, 'danger')
 
         from app.models import Payment, Receipt
-        latest_payment = Payment.query.filter_by(booking_id=booking.booking_id).order_by(Payment.created_at.desc()).first()
-        receipt = Receipt.query.filter_by(payment_id=latest_payment.payment_id).first() if latest_payment else None
+        verified_payment = (
+            Payment.query.filter_by(
+                booking_id=booking.booking_id,
+                status='verified',
+                verification_status='verified'
+            )
+            .order_by(Payment.created_at.desc()).first()
+        )
+        latest_payment = (
+            verified_payment
+            or Payment.query.filter_by(booking_id=booking.booking_id)
+            .order_by(Payment.created_at.desc()).first()
+        )
+        receipt = Receipt.query.filter_by(payment_id=verified_payment.payment_id).first() if verified_payment else None
 
-        return render_template('bookings/detail.html', 
-                               booking=booking, 
-                               apt_booking_amount=apt_booking_amount,
-                               caution_fee=caution_fee,
-                               total_payable_online=total_payable_online,
-                               latest_payment=latest_payment,
-                               receipt=receipt)
+        resp = make_response(render_template(
+            'bookings/detail.html',
+            booking=booking,
+            apt_booking_amount=apt_booking_amount,
+            caution_fee=caution_fee,
+            total_payable_online=total_payable_online,
+            latest_payment=latest_payment,
+            receipt=receipt
+        ))
+        resp.headers['Cache-Control'] = 'private, no-store, no-cache, must-revalidate'
+        resp.headers['Pragma'] = 'no-cache'
+        resp.headers['Expires'] = '0'
+        return resp
 
     @app.route('/bookings/api/summary/<booking_ref>', endpoint='bookings.api_summary')
     def api_summary(booking_ref):
+        if not current_user.is_authenticated:
+            AuditService.record_durable_audit_event(
+                user_id=None,
+                action='BOOKING_SUMMARY_DENIED',
+                activity_type='SECURITY_AUTH_DENIAL',
+                module='SECURITY',
+                description=f"Denied unauthenticated booking summary API request on '{request.path}'.",
+                ip_address=request.remote_addr
+            )
+            return deny_unauthenticated_access(is_ajax=True)
+
         booking = booking_service.get_booking_by_ref(booking_ref)
-        if not booking or (booking.apartment and booking.apartment.status != 'available'):
+        allowed, is_admin_access, denied_enq = can_access_booking(current_user, booking, require_manage_bookings=True)
+        if not booking:
+            if is_admin_access:
+                return jsonify({"success": False, "message": "Booking reference not found."}), 404
+            AuditService.record_durable_audit_event(
+                user_id=current_user.user_id,
+                action='BOOKING_SUMMARY_DENIED',
+                activity_type='SECURITY_IDOR_DENIAL',
+                module='SECURITY',
+                description=f"Denied booking summary API request on '{request.path}' by user #{current_user.user_id}.",
+                ip_address=request.remote_addr
+            )
+            return deny_protected_record_access('booking', is_ajax=True)
+
+        if not allowed:
+            AuditService.record_durable_audit_event(
+                user_id=current_user.user_id,
+                action='BOOKING_SUMMARY_DENIED',
+                activity_type='SECURITY_RBAC_DENIAL' if denied_enq else 'SECURITY_IDOR_DENIAL',
+                module='SECURITY',
+                description=(
+                    f"Denied cross-admin corporate booking summary API access on '{request.path}' "
+                    f"(CORP-{denied_enq.enquiry_id}) by acting Admin #{current_user.user_id}."
+                    if denied_enq else
+                    f"Denied unauthorised booking summary API access on '{request.path}' "
+                    f"by user #{current_user.user_id}."
+                ),
+                ip_address=request.remote_addr,
+                corporate_enquiry_id=(denied_enq.enquiry_id if denied_enq else None),
+                old_status=(denied_enq.status if denied_enq else None),
+                new_status=(denied_enq.status if denied_enq else None)
+            )
+            return deny_protected_record_access('booking', is_ajax=True)
+
+        if is_admin_access:
+            perm_context = 'role=SuperAdmin' if getattr(current_user, 'is_superadmin', False) else 'permission=can_manage_bookings'
+            audit_recorded = AuditService.record_durable_audit_event(
+                user_id=current_user.user_id,
+                action='VIEW_BOOKING_SUMMARY',
+                activity_type='BOOKING_ACCESS',
+                module='BOOKINGS',
+                description=(
+                    f"Acting officer #{current_user.user_id} ({current_user.full_name}) accessed Booking summary "
+                    f"#{booking.booking_ref} under {perm_context}."
+                ),
+                ip_address=request.remote_addr
+            )
+            if not audit_recorded:
+                return audit_failure_response('booking summary', 'VIEW_BOOKING_SUMMARY', is_ajax=True)
+
+        if booking.apartment and booking.apartment.status != 'available':
             return jsonify({
                 "success": False,
                 "available": False,
@@ -209,26 +371,89 @@ def init_booking_routes(app):
         amount_payable = float(booking.final_amount)
         caution_fee = float(booking.caution_fee or 50000.00)
         total_payable_online = round(amount_payable + caution_fee, 2)
-        agent_commission = round(original_amount * 0.07, 2) if booking.agent_id else 0.0
 
-        return jsonify({
+        payload = {
             "booking_amount": original_amount,
             "customer_discount": discount_amount,
             "amount_payable": amount_payable,
             "caution_fee": caution_fee,
             "total_payable_online": total_payable_online,
-            "agent_commission": agent_commission,
             "referral_applied": bool(booking.agent_id),
-            "agent_id": booking.agent_id
-        })
+        }
+        if is_admin_access:
+            payload["agent_commission"] = round(original_amount * 0.07, 2) if booking.agent_id else 0.0
+            payload["agent_id"] = booking.agent_id
+
+        resp = jsonify(payload)
+        resp.headers['Cache-Control'] = 'private, no-store, no-cache, must-revalidate'
+        return resp
 
     @app.route('/bookings/success/<booking_ref>', endpoint='bookings.success')
     def booking_success(booking_ref):
         from app.models import Payment, Receipt
+
+        if not current_user.is_authenticated:
+            AuditService.record_durable_audit_event(
+                user_id=None,
+                action='BOOKING_SUCCESS_DENIED',
+                activity_type='SECURITY_AUTH_DENIAL',
+                module='SECURITY',
+                description=f"Denied unauthenticated booking confirmation page access on '{request.path}'.",
+                ip_address=request.remote_addr
+            )
+            return deny_unauthenticated_access(message='Please log in to view your booking confirmation.')
+
         booking = booking_service.get_booking_by_ref(booking_ref)
+        allowed, is_admin_access, denied_enq = can_access_booking(current_user, booking, require_manage_bookings=True)
         if not booking:
-            flash('Booking reference not found.', 'danger')
-            return redirect(url_for('apartments.list_apartments'))
+            if is_admin_access:
+                flash('Booking reference not found.', 'danger')
+                return redirect(url_for('admin_panel.manage_bookings'))
+            AuditService.record_durable_audit_event(
+                user_id=current_user.user_id,
+                action='BOOKING_SUCCESS_DENIED',
+                activity_type='SECURITY_IDOR_DENIAL',
+                module='SECURITY',
+                description=f"Denied booking confirmation page access on '{request.path}' by user #{current_user.user_id}.",
+                ip_address=request.remote_addr
+            )
+            return deny_protected_record_access('booking')
+
+        if not allowed:
+            AuditService.record_durable_audit_event(
+                user_id=current_user.user_id,
+                action='BOOKING_SUCCESS_DENIED',
+                activity_type='SECURITY_RBAC_DENIAL' if denied_enq else 'SECURITY_IDOR_DENIAL',
+                module='SECURITY',
+                description=(
+                    f"Denied cross-admin corporate booking confirmation access on '{request.path}' "
+                    f"(CORP-{denied_enq.enquiry_id}) by acting Admin #{current_user.user_id}."
+                    if denied_enq else
+                    f"Denied unauthorised booking confirmation page access on '{request.path}' "
+                    f"by user #{current_user.user_id}."
+                ),
+                ip_address=request.remote_addr,
+                corporate_enquiry_id=(denied_enq.enquiry_id if denied_enq else None),
+                old_status=(denied_enq.status if denied_enq else None),
+                new_status=(denied_enq.status if denied_enq else None)
+            )
+            return deny_protected_record_access('booking')
+
+        if is_admin_access:
+            perm_context = 'role=SuperAdmin' if getattr(current_user, 'is_superadmin', False) else 'permission=can_manage_bookings'
+            audit_recorded = AuditService.record_durable_audit_event(
+                user_id=current_user.user_id,
+                action='VIEW_BOOKING_SUCCESS',
+                activity_type='BOOKING_ACCESS',
+                module='BOOKINGS',
+                description=(
+                    f"Acting officer #{current_user.user_id} ({current_user.full_name}) viewed Booking confirmation "
+                    f"#{booking.booking_ref} under {perm_context}."
+                ),
+                ip_address=request.remote_addr
+            )
+            if not audit_recorded:
+                return audit_failure_response('booking confirmation', 'VIEW_BOOKING_SUCCESS')
 
         # Mandatory Security Guard: Block access to success page if payment is not verified!
         is_verified = (
@@ -239,10 +464,22 @@ def init_booking_routes(app):
             flash('Payment verification pending or incomplete. Please complete payment to view receipt.', 'warning')
             return redirect(url_for('bookings.detail', booking_ref=booking_ref))
 
-        latest_payment = Payment.query.filter_by(booking_id=booking.booking_id).order_by(Payment.created_at.desc()).first()
+        verified_payment = (
+            Payment.query.filter_by(
+                booking_id=booking.booking_id,
+                status='verified',
+                verification_status='verified'
+            )
+            .order_by(Payment.created_at.desc()).first()
+        )
+        latest_payment = (
+            verified_payment
+            or Payment.query.filter_by(booking_id=booking.booking_id)
+            .order_by(Payment.created_at.desc()).first()
+        )
         receipt = None
-        if latest_payment:
-            receipt = Receipt.query.filter_by(payment_id=latest_payment.payment_id).first()
+        if verified_payment:
+            receipt = Receipt.query.filter_by(payment_id=verified_payment.payment_id).first()
 
         apt_booking_amount = float(booking.final_amount or booking.total_price)
         caution_fee = float(booking.caution_fee or 50000.00)
@@ -253,11 +490,17 @@ def init_booking_routes(app):
         from app.utils import clear_booking_session
         clear_booking_session()
 
-        return render_template('bookings/success.html', 
-                               booking=booking, 
-                               payment=latest_payment, 
-                               receipt=receipt,
-                               apt_booking_amount=apt_booking_amount,
-                               caution_fee=caution_fee,
-                               total_paid=total_paid,
-                               num_nights=num_nights)
+        resp = make_response(render_template(
+            'bookings/success.html',
+            booking=booking,
+            payment=latest_payment,
+            receipt=receipt,
+            apt_booking_amount=apt_booking_amount,
+            caution_fee=caution_fee,
+            total_paid=total_paid,
+            num_nights=num_nights
+        ))
+        resp.headers['Cache-Control'] = 'private, no-store, no-cache, must-revalidate'
+        resp.headers['Pragma'] = 'no-cache'
+        resp.headers['Expires'] = '0'
+        return resp

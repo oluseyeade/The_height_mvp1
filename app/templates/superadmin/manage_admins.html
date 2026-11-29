@@ -146,6 +146,22 @@
                           Actions
                         </button>
                         <ul class="dropdown-menu dropdown-menu-end bg-dark border-gold shadow">
+                          {% if not a.is_superadmin %}
+                            <li>
+                              <button class="dropdown-item text-gold" type="button" data-bs-toggle="modal" data-bs-target="#managePermsModal{{ a.user_id }}">
+                                <i class="fas fa-user-lock text-gold me-2"></i> Manage Permissions
+                              </button>
+                            </li>
+                            {% if not a.admin_profile %}
+                              <li>
+                                <form action="{{ url_for('superadmin_panel.provision_admin_profile', user_id=a.user_id) }}" method="POST">
+                                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                  <button type="submit" class="dropdown-item text-info"><i class="fas fa-id-badge me-2"></i> Provision Admin Profile</button>
+                                </form>
+                              </li>
+                            {% endif %}
+                            <li><hr class="dropdown-divider border-secondary"></li>
+                          {% endif %}
                           <li>
                             <button class="dropdown-item text-light" type="button" data-bs-toggle="modal" data-bs-target="#resetPasswordModal{{ a.user_id }}">
                               <i class="fas fa-key text-warning me-2"></i> Reset Password
@@ -183,32 +199,6 @@
                           </li>
                         </ul>
                       </div>
-
-                      <!-- Reset Password Modal -->
-                      <div class="modal fade text-start" id="resetPasswordModal{{ a.user_id }}" tabindex="-1" aria-hidden="true">
-                        <div class="modal-dialog modal-dialog-centered">
-                          <div class="modal-content bg-dark border-gold text-light">
-                            <form action="{{ url_for('superadmin_panel.reset_admin_password', user_id=a.user_id) }}" method="POST">
-                              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                              <div class="modal-header border-secondary">
-                                <h5 class="modal-title font-serif text-gold"><i class="fas fa-key me-2"></i> Reset Password: {{ a.full_name }}</h5>
-                                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                              </div>
-                              <div class="modal-body">
-                                <div class="mb-3">
-                                  <label class="form-label text-gold small fw-bold">New Secure Password</label>
-                                  <input type="password" name="password" class="form-control bg-dark text-white border-secondary" required minlength="6" placeholder="Enter new password (min 6 chars)">
-                                </div>
-                              </div>
-                              <div class="modal-footer border-secondary">
-                                <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
-                                <button type="submit" class="btn btn-warning"><i class="fas fa-key me-1"></i> Reset Password</button>
-                              </div>
-                            </form>
-                          </div>
-                        </div>
-                      </div>
-
                     {% else %}
                       <span class="badge bg-gold text-dark font-monospace px-2 py-1"><i class="fas fa-user-check me-1"></i> Current User</span>
                     {% endif %}
@@ -266,6 +256,84 @@
 
   </div>
 </section>
+
+{% if admins %}
+  {% for a in admins %}
+    {% if a.user_id != current_user.user_id %}
+      <!-- Manage Operational Permissions Modal (SuperAdmin Delegation) -->
+      {% if not a.is_superadmin %}
+      <div class="modal fade text-start" id="managePermsModal{{ a.user_id }}" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+          <div class="modal-content bg-dark border-gold text-light">
+            <form action="{{ url_for('superadmin_panel.update_admin_permissions', user_id=a.user_id) }}" method="POST">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="full_permissions_submit" value="1">
+              <div class="modal-header border-secondary">
+                <h5 class="modal-title font-serif text-gold"><i class="fas fa-user-lock me-2"></i> Delegate Permissions: {{ a.full_name }}</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+              </div>
+              <div class="modal-body">
+                {% if not a.admin_profile %}
+                  <div class="alert alert-warning py-2 small">Admin profile not yet provisioned. Saving will provision the profile and apply only the explicitly checked permissions.</div>
+                {% endif %}
+                <div class="form-check form-switch mb-2">
+                  <input class="form-check-input" type="checkbox" name="can_manage_bookings" value="1" id="permBook{{ a.user_id }}" {% if a.admin_profile and a.admin_profile.can_manage_bookings %}checked{% endif %}>
+                  <label class="form-check-label small" for="permBook{{ a.user_id }}">Booking &amp; Corporate Enquiry Management</label>
+                </div>
+                <div class="form-check form-switch mb-2">
+                  <input class="form-check-input" type="checkbox" name="can_manage_payments" value="1" id="permPay{{ a.user_id }}" {% if a.admin_profile and a.admin_profile.can_manage_payments %}checked{% endif %}>
+                  <label class="form-check-label small" for="permPay{{ a.user_id }}">Payment Management &amp; Payment-Proof Access</label>
+                </div>
+                <div class="form-check form-switch mb-2">
+                  <input class="form-check-input" type="checkbox" name="can_manage_apartments" value="1" id="permApt{{ a.user_id }}" {% if a.admin_profile and a.admin_profile.can_manage_apartments %}checked{% endif %}>
+                  <label class="form-check-label small" for="permApt{{ a.user_id }}">Room Photograph / Gallery &amp; Apartment Management</label>
+                </div>
+                <div class="form-check form-switch mb-3">
+                  <input class="form-check-input" type="checkbox" name="can_manage_agents" value="1" id="permAgt{{ a.user_id }}" {% if a.admin_profile and a.admin_profile.can_manage_agents %}checked{% endif %}>
+                  <label class="form-check-label small" for="permAgt{{ a.user_id }}">Agent &amp; Commission Management</label>
+                </div>
+                <div class="mb-2">
+                  <label class="form-label text-gold small fw-bold">Authorisation Reason / Note</label>
+                  <input type="text" name="reason" class="form-control form-control-sm bg-dark text-white border-secondary" placeholder="e.g. Approved Finance Desk duty">
+                </div>
+              </div>
+              <div class="modal-footer border-secondary">
+                <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-gold"><i class="fas fa-check-circle me-1"></i> Save Delegated Permissions</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- Reset Password Modal -->
+      <div class="modal fade text-start" id="resetPasswordModal{{ a.user_id }}" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+          <div class="modal-content bg-dark border-gold text-light">
+            <form action="{{ url_for('superadmin_panel.reset_admin_password', user_id=a.user_id) }}" method="POST">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <div class="modal-header border-secondary">
+                <h5 class="modal-title font-serif text-gold"><i class="fas fa-key me-2"></i> Reset Password: {{ a.full_name }}</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+              </div>
+              <div class="modal-body">
+                <div class="mb-3">
+                  <label class="form-label text-gold small fw-bold">New Secure Password</label>
+                  <input type="password" name="password" class="form-control bg-dark text-white border-secondary" required minlength="6" placeholder="Enter new password (min 6 chars)">
+                </div>
+              </div>
+              <div class="modal-footer border-secondary">
+                <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-warning"><i class="fas fa-key me-1"></i> Reset Password</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    {% endif %}
+  {% endfor %}
+{% endif %}
 
 <!-- Modal: Create New Admin User -->
 <div class="modal fade text-start" id="createAdminModal" tabindex="-1" aria-hidden="true">

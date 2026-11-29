@@ -11,7 +11,7 @@
       <div>
         <span class="badge bg-gold text-dark font-monospace text-uppercase px-3 py-1 mb-1">CORPORATE ACCOUNTS PORTAL</span>
         <h2 class="display-6 fw-bold text-white mb-0 font-serif">Corporate Booking Request Management</h2>
-        <p class="small text-muted mb-0">Centralized Oversight for Corporate Stays, Quotations, Approvals, Assignments &amp; Verified Conversions</p>
+        <p class="small text-muted mb-0">Administrator-Managed Corporate Stays, Availability Checks, Negotiated Rates &amp; Verified Bank Transfers</p>
       </div>
       <div class="mt-3 mt-md-0 d-flex gap-2">
         <a href="{{ url_for('admin_panel.export_corporate') }}" class="btn btn-outline-gold"><i class="fas fa-file-csv me-1"></i> Export CSV</a>
@@ -33,24 +33,26 @@
       <div class="col-md-3 col-6">
         <div class="glass-card p-3 text-center border-gold">
           <i class="fas fa-bell text-warning fs-3 mb-1"></i>
-          <div class="small text-muted text-uppercase fw-bold">New Requests</div>
-          <h4 class="fw-bold text-warning font-serif mb-0">{{ metrics.new_requests }}</h4>
+          <div class="small text-muted text-uppercase fw-bold">New / In Review</div>
+          <h4 class="fw-bold text-warning font-serif mb-0">{{ metrics.new_requests + metrics.under_review }}</h4>
         </div>
       </div>
 
       <div class="col-md-3 col-6">
         <div class="glass-card p-3 text-center border-gold">
-          <i class="fas fa-file-invoice-dollar text-info fs-3 mb-1"></i>
-          <div class="small text-muted text-uppercase fw-bold">Quoted &amp; In Review</div>
-          <h4 class="fw-bold text-info font-serif mb-0">{{ metrics.under_review }}</h4>
+          <i class="fas fa-hourglass-half text-info fs-3 mb-1"></i>
+          <div class="small text-muted text-uppercase fw-bold">Pending Bank Transfers</div>
+          <h4 class="fw-bold text-info font-monospace mb-0">₦{{ "{:,.2f}".format(metrics.pending_payment_amount or 0) }}</h4>
+          <div class="small text-muted">{{ metrics.awaiting_payment }} booking(s) unpaid</div>
         </div>
       </div>
 
       <div class="col-md-3 col-6">
         <div class="glass-card p-3 text-center border-gold">
           <i class="fas fa-coins text-success fs-3 mb-1"></i>
-          <div class="small text-muted text-uppercase fw-bold">Corporate Revenue</div>
-          <h4 class="fw-bold text-success font-monospace mb-0">₦{{ "{:,.2f}".format(metrics.total_revenue) }}</h4>
+          <div class="small text-muted text-uppercase fw-bold">Verified Room Revenue</div>
+          <h4 class="fw-bold text-success font-monospace mb-0">₦{{ "{:,.2f}".format(metrics.total_revenue or 0) }}</h4>
+          <div class="small text-muted">Excl. unpaid &amp; caution fees</div>
         </div>
       </div>
     </div>
@@ -70,9 +72,8 @@
             <option value="new" {% if status_filter == 'new' %}selected{% endif %}>New Request</option>
             <option value="under_review" {% if status_filter == 'under_review' %}selected{% endif %}>Under Review</option>
             <option value="quotation_sent" {% if status_filter == 'quotation_sent' %}selected{% endif %}>Quotation Sent</option>
-            <option value="awaiting_payment" {% if status_filter == 'awaiting_payment' %}selected{% endif %}>Awaiting Payment</option>
-            <option value="confirmed" {% if status_filter == 'confirmed' %}selected{% endif %}>Reservation Confirmed</option>
-            <option value="completed" {% if status_filter == 'completed' %}selected{% endif %}>Completed</option>
+            <option value="awaiting_payment" {% if status_filter == 'awaiting_payment' %}selected{% endif %}>Booking Confirmed — Awaiting Payment</option>
+            <option value="confirmed" {% if status_filter == 'confirmed' %}selected{% endif %}>Payment Verified &amp; Confirmed</option>
             <option value="rejected" {% if status_filter == 'rejected' %}selected{% endif %}>Rejected</option>
             <option value="cancelled" {% if status_filter == 'cancelled' %}selected{% endif %}>Cancelled</option>
           </select>
@@ -102,11 +103,11 @@
           <thead>
             <tr>
               <th>Request ID &amp; Date</th>
-              <th>Company &amp; Contact</th>
+              <th>Company &amp; Representative</th>
               <th>Stay Requirements</th>
-              <th>Quotation &amp; Amounts</th>
+              <th>Financial Summary</th>
               <th>Assigned Admin</th>
-              <th>Request Status</th>
+              <th>Booking Status</th>
               <th>Payment Status</th>
               <th class="text-end">Actions</th>
             </tr>
@@ -115,10 +116,23 @@
             {% if enquiries %}
               {% for e in enquiries %}
                 {% set num_nights = (e.check_out - e.check_in).days if e.check_in and e.check_out else 1 %}
+                {% set latest_q = enquiry_latest_quote.get(e.enquiry_id) %}
+                {% set pay_info = enquiry_payment_info.get(e.enquiry_id, {}) %}
+                {% set pending_pay = pay_info.get('pending_payment') %}
+                {% set verified_pay = pay_info.get('verified_payment') %}
+                {% set rcpt = pay_info.get('receipt') %}
+                {% set avail_cats = enquiry_availability.get(e.enquiry_id, []) %}
+                {% set eff_caution = (e.caution_fee or mandatory_caution_fee or 50000.00)|float %}
+                {% set eff_net = (e.booking.final_amount if (e.booking and e.booking.final_amount is not none) else (e.quoted_amount or 0.0))|float %}
+                {% set eff_total = (e.booking.total_amount if (e.booking and e.booking.total_amount is not none) else (eff_net + eff_caution if eff_net > 0 else 0.0))|float %}
+                {% set pay_stat_u = (e.payment_status or 'PENDING')|upper %}
                 <tr>
                   <td>
                     <strong class="text-gold font-monospace d-block">CORP-{{ e.enquiry_id }}</strong>
                     <span class="small text-muted opacity-75">{{ e.created_at.strftime('%b %d, %Y %H:%M') if e.created_at else '' }}</span>
+                    {% if e.booking %}
+                      <span class="badge bg-dark border border-gold text-gold font-monospace d-inline-block mt-1">{{ e.booking.booking_ref }}</span>
+                    {% endif %}
                   </td>
 
                   <td>
@@ -136,10 +150,18 @@
                   </td>
 
                   <td>
-                    <strong class="text-gold font-monospace d-block">₦{{ "{:,.2f}".format(e.quoted_amount or 0.00) }}</strong>
-                    <span class="small text-info d-block">Caution: ₦{{ "{:,.2f}".format(e.caution_fee or 50000.00) }}</span>
-                    {% if e.quotes %}
-                      <span class="badge bg-info text-dark font-monospace mt-1"><i class="fas fa-file-invoice me-1"></i> Quote Sent</span>
+                    {% if eff_net > 0 %}
+                      <span class="small text-light d-block">Net Room: ₦{{ "{:,.2f}".format(eff_net) }}</span>
+                      <span class="small text-warning d-block">Caution Fee: ₦{{ "{:,.2f}".format(eff_caution) }}</span>
+                      <strong class="text-gold font-monospace d-block">Total: ₦{{ "{:,.2f}".format(eff_total) }}</strong>
+                    {% else %}
+                      <span class="small text-muted d-block">Rate not yet agreed</span>
+                      <span class="small text-warning d-block">Mandatory Caution: ₦{{ "{:,.2f}".format(eff_caution) }}</span>
+                    {% endif %}
+                    {% if latest_q %}
+                      <span class="badge {% if latest_q.status == 'sent' %}bg-info text-dark{% elif latest_q.status == 'delivery_failed' %}bg-danger{% else %}bg-secondary{% endif %} font-monospace mt-1">
+                        Quote {{ latest_q.quote_number }} ({{ latest_q.status }})
+                      </span>
                     {% endif %}
                   </td>
 
@@ -152,32 +174,36 @@
                   </td>
 
                   <td>
-                    {% if e.status == 'new' %}
-                      <span class="badge bg-warning text-dark px-2 py-1"><i class="fas fa-bell me-1"></i> New Request</span>
-                    {% elif e.status == 'under_review' %}
-                      <span class="badge bg-info text-dark px-2 py-1"><i class="fas fa-search me-1"></i> Under Review</span>
-                    {% elif e.status == 'quotation_sent' %}
-                      <span class="badge bg-primary text-white px-2 py-1"><i class="fas fa-paper-plane me-1"></i> Quotation Sent</span>
-                    {% elif e.status == 'awaiting_payment' %}
-                      <span class="badge bg-warning text-dark px-2 py-1"><i class="fas fa-clock me-1"></i> Awaiting Payment</span>
-                    {% elif e.status in ['confirmed', 'approved'] %}
-                      <span class="badge bg-success text-white px-2 py-1"><i class="fas fa-check me-1"></i> Confirmed</span>
-                    {% elif e.status in ['completed', 'checked_out'] %}
-                      <span class="badge bg-success text-white px-2 py-1"><i class="fas fa-check-double me-1"></i> Completed</span>
+                    {% if e.booking and (e.booking.status or '')|lower == 'confirmed' %}
+                      <span class="badge bg-success text-white px-2 py-1"><i class="fas fa-check me-1"></i> Booking Confirmed</span>
+                    {% elif e.booking and (e.booking.status or '')|lower in ['checked_in', 'checked_out', 'completed'] %}
+                      <span class="badge bg-primary text-white px-2 py-1">{{ e.booking.status|replace('_', ' ')|title }}</span>
+                    {% elif e.status == 'cancelled' or (e.booking and (e.booking.status or '')|lower == 'cancelled') %}
+                      <span class="badge bg-danger text-white px-2 py-1"><i class="fas fa-ban me-1"></i> Cancelled</span>
                     {% elif e.status == 'rejected' %}
                       <span class="badge bg-danger text-white px-2 py-1"><i class="fas fa-times me-1"></i> Rejected</span>
-                    {% elif e.status == 'cancelled' %}
-                      <span class="badge bg-danger text-white px-2 py-1"><i class="fas fa-ban me-1"></i> Cancelled</span>
+                    {% elif e.status == 'quotation_sent' %}
+                      <span class="badge bg-primary text-white px-2 py-1"><i class="fas fa-paper-plane me-1"></i> Quotation Sent</span>
+                    {% elif e.status == 'under_review' %}
+                      <span class="badge bg-info text-dark px-2 py-1"><i class="fas fa-search me-1"></i> Under Review</span>
                     {% else %}
-                      <span class="badge bg-secondary px-2 py-1">{{ e.status }}</span>
+                      <span class="badge bg-warning text-dark px-2 py-1"><i class="fas fa-bell me-1"></i> New Enquiry</span>
                     {% endif %}
                   </td>
 
                   <td>
-                    {% if e.payment_status in ['VERIFIED', 'PAID', 'verified'] %}
-                      <span class="badge bg-success font-monospace px-2 py-1"><i class="fas fa-check-circle me-1"></i> Verified</span>
+                    {% if pay_stat_u in ['VERIFIED', 'PAID', 'SUCCESS'] %}
+                      <span class="badge bg-success font-monospace px-2 py-1"><i class="fas fa-check-circle me-1"></i> Payment Verified</span>
+                      {% if e.payment_reference %}
+                        <span class="small text-muted d-block font-monospace mt-1">{{ e.payment_reference }}</span>
+                      {% endif %}
+                    {% elif pay_stat_u == 'CANCELLED' %}
+                      <span class="badge bg-secondary font-monospace px-2 py-1"><i class="fas fa-ban me-1"></i> Cancelled</span>
                     {% else %}
-                      <span class="badge bg-warning text-dark font-monospace px-2 py-1"><i class="fas fa-hourglass-half me-1"></i> Pending</span>
+                      <span class="badge bg-warning text-dark font-monospace px-2 py-1"><i class="fas fa-hourglass-half me-1"></i> Payment Pending</span>
+                      {% if e.booking %}
+                        <span class="small text-muted d-block mt-1">Bank transfer required</span>
+                      {% endif %}
                     {% endif %}
                   </td>
 
@@ -189,15 +215,17 @@
                       <ul class="dropdown-menu dropdown-menu-end bg-dark border-gold shadow">
                         <li>
                           <button class="dropdown-item text-light" type="button" data-bs-toggle="modal" data-bs-target="#viewCorporateModal{{ e.enquiry_id }}">
-                            <i class="fas fa-eye text-gold me-2"></i> View Details
+                            <i class="fas fa-eye text-gold me-2"></i> View Details &amp; Availability
                           </button>
                         </li>
 
-                        <li>
-                          <button class="dropdown-item text-light" type="button" data-bs-toggle="modal" data-bs-target="#sendQuoteModal{{ e.enquiry_id }}">
-                            <i class="fas fa-file-invoice text-info me-2"></i> Send Quotation
-                          </button>
-                        </li>
+                        {% if not e.booking_id and e.status not in ['rejected', 'cancelled'] %}
+                          <li>
+                            <button class="dropdown-item text-light" type="button" data-bs-toggle="modal" data-bs-target="#sendQuoteModal{{ e.enquiry_id }}">
+                              <i class="fas fa-file-invoice text-info me-2"></i> Send Optional Quotation
+                            </button>
+                          </li>
+                        {% endif %}
 
                         <li>
                           <button class="dropdown-item text-light" type="button" data-bs-toggle="modal" data-bs-target="#assignAdminModal{{ e.enquiry_id }}">
@@ -207,16 +235,37 @@
 
                         <li><hr class="dropdown-divider border-secondary"></li>
 
-                        <!-- Status Workflow Actions -->
-                        {% if e.status != 'confirmed' %}
+                        {% if not e.booking_id and e.status not in ['rejected', 'cancelled'] %}
                           <li>
-                            <button class="dropdown-item text-success" type="button" data-bs-toggle="modal" data-bs-target="#convertBookingModal{{ e.enquiry_id }}">
-                              <i class="fas fa-check-circle me-2"></i> Confirm &amp; Reserve Suite
+                            <button class="dropdown-item text-success fw-bold" type="button" data-bs-toggle="modal" data-bs-target="#convertBookingModal{{ e.enquiry_id }}">
+                              <i class="fas fa-calendar-check me-2"></i> Create &amp; Confirm Booking
                             </button>
                           </li>
                         {% endif %}
 
-                        {% if e.status != 'rejected' %}
+                        {% if e.booking_id and pending_pay and pay_stat_u not in ['VERIFIED', 'PAID', 'SUCCESS'] and e.status != 'cancelled' %}
+                          <li>
+                            <button class="dropdown-item text-success fw-bold" type="button" data-bs-toggle="modal" data-bs-target="#verifyPaymentModal{{ e.enquiry_id }}">
+                              <i class="fas fa-university me-2"></i> Verify Bank Transfer Received
+                            </button>
+                          </li>
+                          <li>
+                            <form action="{{ url_for('admin_panel.cancel_corporate_booking', enquiry_id=e.enquiry_id) }}" method="POST" onsubmit="return confirm('Cancel this unpaid corporate booking and safely release its allocated suite dates?');">
+                              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                              <button type="submit" class="dropdown-item text-danger"><i class="fas fa-ban me-2"></i> Cancel Unpaid Booking</button>
+                            </form>
+                          </li>
+                        {% endif %}
+
+                        {% if rcpt %}
+                          <li>
+                            <a class="dropdown-item text-gold" href="{{ url_for('receipts.view_receipt', receipt_number=rcpt.receipt_number) }}" target="_blank">
+                              <i class="fas fa-receipt me-2"></i> View Official Receipt #{{ rcpt.receipt_number }}
+                            </a>
+                          </li>
+                        {% endif %}
+
+                        {% if not e.booking_id and e.status != 'rejected' %}
                           <li>
                             <form action="{{ url_for('admin_panel.update_corporate_status', enquiry_id=e.enquiry_id) }}" method="POST" onsubmit="return confirm('Reject this corporate booking request?');">
                               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -225,172 +274,8 @@
                             </form>
                           </li>
                         {% endif %}
-
                       </ul>
                     </div>
-
-                    <!-- Modal 1: View Corporate Details -->
-                    <div class="modal fade text-start" id="viewCorporateModal{{ e.enquiry_id }}" tabindex="-1" aria-hidden="true">
-                      <div class="modal-dialog modal-lg modal-dialog-centered">
-                        <div class="modal-content bg-dark border-gold text-light">
-                          <div class="modal-header border-secondary">
-                            <h5 class="modal-title font-serif text-gold"><i class="fas fa-briefcase me-2"></i> Corporate Request Audit Details: CORP-{{ e.enquiry_id }}</h5>
-                            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                          </div>
-                          <div class="modal-body">
-                            <div class="row g-3">
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Company &amp; Contact Info</h6>
-                                <p class="mb-1"><strong>Company Name:</strong> {{ e.company_name }}</p>
-                                <p class="mb-1"><strong>Contact Person:</strong> {{ e.contact_person }}</p>
-                                <p class="mb-1"><strong>Email:</strong> {{ e.email }}</p>
-                                <p class="mb-1"><strong>Phone:</strong> {{ e.phone }}</p>
-                                <p class="mb-1"><strong>Budget Range:</strong> {{ e.budget_range or 'Standard Luxury Rate' }}</p>
-                              </div>
-
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Stay Requirements</h6>
-                                <p class="mb-1"><strong>Check-in:</strong> {{ e.check_in.strftime('%A, %d %B %Y') if e.check_in else '' }}</p>
-                                <p class="mb-1"><strong>Check-out:</strong> {{ e.check_out.strftime('%A, %d %B %Y') if e.check_out else '' }}</p>
-                                <p class="mb-1"><strong>Duration:</strong> {{ num_nights }} Night(s)</p>
-                                <p class="mb-1"><strong>Suites / Guests:</strong> {{ e.suite_count or 1 }} Suite(s) for {{ e.guest_count or 1 }} Guest(s)</p>
-                                <p class="mb-1"><strong>Assigned Admin:</strong> {{ e.assigned_admin.full_name if e.assigned_admin else 'Unassigned' }}</p>
-                              </div>
-
-                              <div class="col-12"><hr class="border-secondary my-2"></div>
-
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Quotation &amp; Financials</h6>
-                                <p class="mb-1"><strong>Quoted Room Rate:</strong> ₦{{ "{:,.2f}".format(e.quoted_amount or 0.00) }}</p>
-                                <p class="mb-1 text-warning"><strong>Caution Fee:</strong> ₦{{ "{:,.2f}".format(e.caution_fee or 50000.00) }}</p>
-                                <p class="mb-1 fs-5 font-monospace text-gold fw-bold"><strong>Total Value:</strong> ₦{{ "{:,.2f}".format(e.total_amount or (e.quoted_amount + e.caution_fee)) }}</p>
-                              </div>
-
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Status &amp; Verification</h6>
-                                <p class="mb-1"><strong>Workflow Status:</strong> <span class="badge bg-gold text-dark">{{ e.status }}</span></p>
-                                <p class="mb-1"><strong>Payment Status:</strong> {{ e.payment_status }}</p>
-                                <p class="mb-1"><strong>Submitted Date:</strong> {{ e.created_at.strftime('%Y-%m-%d %H:%M:%S') if e.created_at else '' }}</p>
-                              </div>
-
-                              {% if e.special_requests %}
-                                <div class="col-12">
-                                  <h6 class="text-gold fw-bold font-monospace mb-1">Corporate Special Requests</h6>
-                                  <div class="p-2 bg-secondary bg-opacity-20 rounded border border-secondary text-light small">{{ e.special_requests }}</div>
-                                </div>
-                              {% endif %}
-                            </div>
-                          </div>
-                          <div class="modal-footer border-secondary">
-                            <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Close</button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- Modal 2: Send Quotation -->
-                    <div class="modal fade text-start" id="sendQuoteModal{{ e.enquiry_id }}" tabindex="-1" aria-hidden="true">
-                      <div class="modal-dialog modal-dialog-centered">
-                        <div class="modal-content bg-dark border-gold text-light">
-                          <form action="{{ url_for('admin_panel.send_corporate_quote', enquiry_id=e.enquiry_id) }}" method="POST">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <div class="modal-header border-secondary">
-                              <h5 class="modal-title font-serif text-gold"><i class="fas fa-file-invoice me-2"></i> Generate Corporate Quotation: CORP-{{ e.enquiry_id }}</h5>
-                              <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                            </div>
-                            <div class="modal-body">
-                              <div class="mb-3">
-                                <label class="form-label text-gold small fw-bold">Room Rate Amount (NGN)</label>
-                                <input type="number" step="0.01" name="amount" class="form-control bg-dark text-white border-secondary" required value="{{ e.quoted_amount or 180000.00 }}">
-                              </div>
-                              <div class="mb-3">
-                                <label class="form-label text-gold small fw-bold">Corporate Discount (NGN)</label>
-                                <input type="number" step="0.01" name="discount" class="form-control bg-dark text-white border-secondary" value="0.00">
-                              </div>
-                              <div class="mb-3">
-                                <label class="form-label text-gold small fw-bold">Room / Suite Category</label>
-                                <input type="text" name="room_type" class="form-control bg-dark text-white border-secondary" value="3-Bedrooms Premium Suite">
-                              </div>
-                              <div class="mb-3">
-                                <label class="form-label text-gold small fw-bold">Quote Validity (Days)</label>
-                                <input type="number" name="valid_days" class="form-control bg-dark text-white border-secondary" value="7">
-                              </div>
-                              <div class="mb-3">
-                                <label class="form-label text-gold small fw-bold">Payment &amp; Stay Terms</label>
-                                <textarea name="terms" class="form-control bg-dark text-white border-secondary" rows="2">Full payment required 48h prior to check-in. Includes 24/7 Power Guarantee, Starlink Wi-Fi &amp; Airport Transfer.</textarea>
-                              </div>
-                            </div>
-                            <div class="modal-footer border-secondary">
-                              <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
-                              <button type="submit" class="btn btn-gold"><i class="fas fa-paper-plane me-1"></i> Send Quotation</button>
-                            </div>
-                          </form>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- Modal 3: Assign Admin -->
-                    <div class="modal fade text-start" id="assignAdminModal{{ e.enquiry_id }}" tabindex="-1" aria-hidden="true">
-                      <div class="modal-dialog modal-dialog-centered">
-                        <div class="modal-content bg-dark border-gold text-light">
-                          <form action="{{ url_for('admin_panel.assign_corporate', enquiry_id=e.enquiry_id) }}" method="POST">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <div class="modal-header border-secondary">
-                              <h5 class="modal-title font-serif text-gold"><i class="fas fa-user-plus me-2"></i> Assign Corporate Request: CORP-{{ e.enquiry_id }}</h5>
-                              <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                            </div>
-                            <div class="modal-body">
-                              <label class="form-label text-gold small fw-bold">Select Assignee Admin</label>
-                              <select name="admin_id" class="form-select bg-dark text-white border-secondary" required>
-                                <option value="">Select Admin User...</option>
-                                {% for adm in admins %}
-                                  <option value="{{ adm.user_id }}" {% if e.assigned_to == adm.user_id %}selected{% endif %}>{{ adm.full_name }} ({{ adm.email }})</option>
-                                {% endfor %}
-                              </select>
-                            </div>
-                            <div class="modal-footer border-secondary">
-                              <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
-                              <button type="submit" class="btn btn-gold">Assign Request</button>
-                            </div>
-                          </form>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- Modal 4: Convert to Confirmed Booking -->
-                    <div class="modal fade text-start" id="convertBookingModal{{ e.enquiry_id }}" tabindex="-1" aria-hidden="true">
-                      <div class="modal-dialog modal-dialog-centered">
-                        <div class="modal-content bg-dark border-gold text-light">
-                          <form action="{{ url_for('admin_panel.convert_corporate_booking', enquiry_id=e.enquiry_id) }}" method="POST">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <div class="modal-header border-secondary">
-                              <h5 class="modal-title font-serif text-gold"><i class="fas fa-check-circle me-2"></i> Confirm Reservation &amp; Reserve Suite: CORP-{{ e.enquiry_id }}</h5>
-                              <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                            </div>
-                            <div class="modal-body">
-                              <div class="mb-3">
-                                <label class="form-label text-gold small fw-bold">Assign Primary Suite</label>
-                                <select name="apartment_id" class="form-select bg-dark text-white border-secondary" required>
-                                  {% for apt in apartments %}
-                                    <option value="{{ apt.apartment_id }}">{{ apt.title }} (₦{{ "{:,.2f}".format(apt.price_per_night) }}/night)</option>
-                                  {% endfor %}
-                                </select>
-                              </div>
-                              <div class="mb-3">
-                                <label class="form-label text-gold small fw-bold">Verified Payment / Paystack Reference</label>
-                                <input type="text" name="payment_reference" class="form-control bg-dark text-white border-secondary" placeholder="e.g. PAY-CORP-GTB123456" required>
-                              </div>
-                              <p class="small text-muted mb-0"><i class="fas fa-info-circle text-info me-1"></i> Converting this request will automatically reserve calendar dates, create a verified payment, and generate a branded receipt.</p>
-                            </div>
-                            <div class="modal-footer border-secondary">
-                              <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
-                              <button type="submit" class="btn btn-success"><i class="fas fa-check me-1"></i> Confirm &amp; Reserve Suite</button>
-                            </div>
-                          </form>
-                        </div>
-                      </div>
-                    </div>
-
                   </td>
                 </tr>
               {% endfor %}
@@ -445,4 +330,379 @@
 
   </div>
 </section>
+
+{% if enquiries %}
+  {% for e in enquiries %}
+    {% set num_nights = (e.check_out - e.check_in).days if e.check_in and e.check_out else 1 %}
+    {% set latest_q = enquiry_latest_quote.get(e.enquiry_id) %}
+    {% set pay_info = enquiry_payment_info.get(e.enquiry_id, {}) %}
+    {% set pending_pay = pay_info.get('pending_payment') %}
+    {% set avail_cats = enquiry_availability.get(e.enquiry_id, []) %}
+    {% set eff_caution = (e.caution_fee or mandatory_caution_fee or 50000.00)|float %}
+    {% set eff_net = (e.booking.final_amount if (e.booking and e.booking.final_amount is not none) else (e.quoted_amount or 0.0))|float %}
+    {% set eff_total = (e.booking.total_amount if (e.booking and e.booking.total_amount is not none) else (eff_net + eff_caution if eff_net > 0 else 0.0))|float %}
+    {% set pay_stat_u = (e.payment_status or 'PENDING')|upper %}
+
+    <!-- Modal 1: View Corporate Details & Read-Only Availability -->
+    <div class="modal fade text-start" id="viewCorporateModal{{ e.enquiry_id }}" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content bg-dark border-gold text-light">
+          <div class="modal-header border-secondary">
+            <h5 class="modal-title font-serif text-gold"><i class="fas fa-briefcase me-2"></i> Corporate Request Details: CORP-{{ e.enquiry_id }}</h5>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div class="row g-3">
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Company &amp; Representative</h6>
+                <p class="mb-1"><strong>Company Name:</strong> {{ e.company_name }}</p>
+                <p class="mb-1"><strong>Representative:</strong> {{ e.contact_person }}</p>
+                <p class="mb-1"><strong>Email:</strong> {{ e.email }}</p>
+                <p class="mb-1"><strong>Phone:</strong> {{ e.phone }}</p>
+                <p class="mb-1"><strong>Budget Range:</strong> {{ e.budget_range or 'Not specified' }}</p>
+              </div>
+
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Stay &amp; Status Separation</h6>
+                <p class="mb-1"><strong>Check-in:</strong> {{ e.check_in.strftime('%A, %d %B %Y') if e.check_in else '' }}</p>
+                <p class="mb-1"><strong>Check-out:</strong> {{ e.check_out.strftime('%A, %d %B %Y') if e.check_out else '' }}</p>
+                <p class="mb-1"><strong>Duration:</strong> {{ num_nights }} Night(s) · {{ e.suite_count or 1 }} Suite(s) / {{ e.guest_count or 1 }} Guest(s)</p>
+                <p class="mb-1"><strong>Booking Status:</strong>
+                  <span class="badge {% if e.booking and (e.booking.status or '')|lower == 'confirmed' %}bg-success{% else %}bg-secondary{% endif %}">
+                    {{ e.booking.booking_status if e.booking else 'Not Yet Booked' }}
+                  </span>
+                </p>
+                <p class="mb-1"><strong>Payment Status:</strong>
+                  <span class="badge {% if pay_stat_u in ['VERIFIED', 'PAID', 'SUCCESS'] %}bg-success{% else %}bg-warning text-dark{% endif %}">
+                    {{ e.booking.payment_status if e.booking else e.payment_status }}
+                  </span>
+                </p>
+              </div>
+
+              <div class="col-12"><hr class="border-secondary my-2"></div>
+
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Financial Breakdown</h6>
+                {% if e.booking %}
+                  <p class="mb-1"><strong>Gross Accommodation:</strong> ₦{{ "{:,.2f}".format(e.booking.total_price or 0) }}</p>
+                  <p class="mb-1 text-info"><strong>Negotiated Discount:</strong> -₦{{ "{:,.2f}".format(e.booking.discount_amount or 0) }} ({{ e.booking.discount_percentage or 0 }}%)</p>
+                  <p class="mb-1"><strong>Net Accommodation:</strong> ₦{{ "{:,.2f}".format(e.booking.final_amount or 0) }}</p>
+                {% else %}
+                  <p class="mb-1"><strong>Net Accommodation:</strong> ₦{{ "{:,.2f}".format(eff_net) }}</p>
+                {% endif %}
+                <p class="mb-1 text-warning"><strong>Mandatory Refundable Caution Fee:</strong> ₦{{ "{:,.2f}".format(eff_caution) }}</p>
+                <p class="mb-1 fs-5 font-monospace text-gold fw-bold"><strong>Total Payable:</strong> ₦{{ "{:,.2f}".format(eff_total) }}</p>
+              </div>
+
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Live Read-Only Availability ({{ e.check_in }} to {{ e.check_out }})</h6>
+                {% if avail_cats %}
+                  {% for ac in avail_cats %}
+                    <div class="d-flex justify-content-between small mb-1">
+                      <span>{{ ac.name }}</span>
+                      <span class="badge {% if ac.is_available %}bg-success{% else %}bg-secondary{% endif %}">{{ ac.available_units_count }}/{{ ac.total_units }} Free</span>
+                    </div>
+                  {% endfor %}
+                {% else %}
+                  <p class="small text-muted mb-0">Availability information unavailable for the selected dates.</p>
+                {% endif %}
+              </div>
+
+              {% if e.special_requests %}
+                <div class="col-12">
+                  <h6 class="text-gold fw-bold font-monospace mb-1">Enquiry Notes &amp; Special Requests</h6>
+                  <div class="p-2 bg-secondary bg-opacity-20 rounded border border-secondary text-light small">{{ e.special_requests }}</div>
+                </div>
+              {% endif %}
+            </div>
+          </div>
+          <div class="modal-footer border-secondary">
+            <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 2: Optional Corporate Quotation -->
+    {% if not e.booking_id and e.status not in ['rejected', 'cancelled'] %}
+    <div class="modal fade text-start" id="sendQuoteModal{{ e.enquiry_id }}" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content bg-dark border-gold text-light">
+          <form action="{{ url_for('admin_panel.send_corporate_quote', enquiry_id=e.enquiry_id) }}" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="modal-header border-secondary">
+              <h5 class="modal-title font-serif text-gold"><i class="fas fa-file-invoice me-2"></i> Prepare / Send Quotation: CORP-{{ e.enquiry_id }}</h5>
+              <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+              <div class="mb-3">
+                <label class="form-label text-gold small fw-bold">Gross Accommodation Amount (NGN) *</label>
+                <input type="number" step="0.01" min="1" name="amount" class="form-control bg-dark text-white border-secondary" required placeholder="Enter negotiated gross accommodation rate" value="{{ '%.2f'|format(latest_q.amount) if latest_q and latest_q.amount else '' }}">
+              </div>
+              <div class="mb-3">
+                <label class="form-label text-gold small fw-bold">Negotiated Accommodation Discount (NGN)</label>
+                <input type="number" step="0.01" min="0" name="discount" class="form-control bg-dark text-white border-secondary" value="{{ '%.2f'|format(latest_q.discount) if latest_q and latest_q.discount else '0.00' }}">
+                <div class="form-text text-muted small">Applies strictly to accommodation. Mandatory ₦{{ "{:,.2f}".format(mandatory_caution_fee) }} refundable caution fee is added separately.</div>
+              </div>
+              <div class="mb-3">
+                <label class="form-label text-gold small fw-bold">Accommodation Category</label>
+                <input type="text" name="room_type" class="form-control bg-dark text-white border-secondary" value="{{ latest_q.room_type if latest_q else 'Executive Suite' }}" required>
+              </div>
+              <div class="mb-3">
+                <label class="form-label text-gold small fw-bold">Quote Validity (Days)</label>
+                <input type="number" min="1" max="365" name="valid_days" class="form-control bg-dark text-white border-secondary" value="7" required>
+              </div>
+              <div class="mb-3">
+                <label class="form-label text-gold small fw-bold">Agreed Payment Terms</label>
+                <textarea name="terms" class="form-control bg-dark text-white border-secondary" rows="2">{{ latest_q.terms if latest_q else 'Bank transfer settlement required prior to check-in. Mandatory refundable caution fee included.' }}</textarea>
+              </div>
+              <div class="mb-3">
+                <label class="form-label text-gold small fw-bold">Negotiated Priority Arrangements (Optional)</label>
+                <input type="text" name="priority_notes" class="form-control bg-dark text-white border-secondary" placeholder="e.g. Early check-in agreed at 11:00 AM">
+              </div>
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" name="send_email" value="1" id="sendQuoteEmail{{ e.enquiry_id }}" checked>
+                <label class="form-check-label small text-light" for="sendQuoteEmail{{ e.enquiry_id }}">Email quotation to {{ e.email }} via Zoho SMTP</label>
+              </div>
+            </div>
+            <div class="modal-footer border-secondary">
+              <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
+              <button type="submit" class="btn btn-gold"><i class="fas fa-paper-plane me-1"></i> Save &amp; Send Quotation</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- Modal 3: Assign Admin -->
+    <div class="modal fade text-start" id="assignAdminModal{{ e.enquiry_id }}" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content bg-dark border-gold text-light">
+          <form action="{{ url_for('admin_panel.assign_corporate', enquiry_id=e.enquiry_id) }}" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="modal-header border-secondary">
+              <h5 class="modal-title font-serif text-gold"><i class="fas fa-user-plus me-2"></i> Assign Corporate Request: CORP-{{ e.enquiry_id }}</h5>
+              <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+              <label class="form-label text-gold small fw-bold">Select Assignee Admin</label>
+              <select name="admin_id" class="form-select bg-dark text-white border-secondary" required>
+                <option value="">Select Admin User...</option>
+                {% for adm in admins %}
+                  <option value="{{ adm.user_id }}" {% if e.assigned_to == adm.user_id %}selected{% endif %}>{{ adm.full_name }} ({{ adm.email }})</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="modal-footer border-secondary">
+              <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
+              <button type="submit" class="btn btn-gold">Assign Request</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 4: Create & Confirm Corporate Booking (Payment Remains PENDING_PAYMENT) -->
+    {% if not e.booking_id and e.status not in ['rejected', 'cancelled'] %}
+    <div class="modal fade text-start" id="convertBookingModal{{ e.enquiry_id }}" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content bg-dark border-gold text-light">
+          <form action="{{ url_for('admin_panel.convert_corporate_booking', enquiry_id=e.enquiry_id) }}" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="modal-header border-secondary">
+              <h5 class="modal-title font-serif text-gold"><i class="fas fa-calendar-check me-2"></i> Create &amp; Confirm Corporate Booking: CORP-{{ e.enquiry_id }}</h5>
+              <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+              <div class="p-3 bg-secondary bg-opacity-10 rounded border border-secondary mb-3 small">
+                <div class="row g-2">
+                  <div class="col-md-6"><strong>Company:</strong> {{ e.company_name }}</div>
+                  <div class="col-md-6"><strong>Representative:</strong> {{ e.contact_person }} ({{ e.phone }})</div>
+                  <div class="col-md-6"><strong>Dates:</strong> {{ e.check_in }} to {{ e.check_out }} ({{ num_nights }} night(s))</div>
+                  <div class="col-md-6"><strong>Units / Guests:</strong> {{ e.suite_count or 1 }} Suite(s) / {{ e.guest_count or 1 }} Guest(s)</div>
+                </div>
+              </div>
+
+              <div class="row g-3">
+                <div class="col-12">
+                  <label class="form-label text-gold small fw-bold">Assign Available Suite / Unit *</label>
+                  <select name="apartment_id" class="form-select bg-dark text-white border-secondary" required>
+                    <option value="">Select Physical Suite...</option>
+                    {% for apt in apartments %}
+                      <option value="{{ apt.apartment_id }}" {% if e.apartment_id == apt.apartment_id %}selected{% endif %}>
+                        {{ apt.title }}{% if apt.category %} [{{ apt.category.name }}]{% endif %} (Standard: ₦{{ "{:,.2f}".format(apt.price_per_night) }}/night)
+                      </option>
+                    {% endfor %}
+                  </select>
+                </div>
+
+                <div class="col-md-4">
+                  <label class="form-label text-gold small fw-bold">Gross Accommodation Amount (NGN) *</label>
+                  <input type="number" step="0.01" min="1" name="gross_amount"
+                    class="form-control bg-dark text-white border-secondary corp-gross-input"
+                    data-enquiry-id="{{ e.enquiry_id }}"
+                    placeholder="Enter agreed rate"
+                    value="{{ '%.2f'|format(latest_q.amount) if latest_q and latest_q.amount else ('%.2f'|format(e.quoted_amount) if e.quoted_amount and e.quoted_amount > 0 else '') }}"
+                    required>
+                </div>
+
+                <div class="col-md-4">
+                  <label class="form-label text-gold small fw-bold">Negotiated Discount (NGN)</label>
+                  <input type="number" step="0.01" min="0" name="discount"
+                    class="form-control bg-dark text-white border-secondary corp-discount-input"
+                    data-enquiry-id="{{ e.enquiry_id }}"
+                    value="{{ '%.2f'|format(latest_q.discount) if latest_q and latest_q.discount else '0.00' }}">
+                </div>
+
+                <div class="col-md-4">
+                  <label class="form-label text-warning small fw-bold">Mandatory Refundable Caution Fee (NGN)</label>
+                  <input type="text" class="form-control bg-dark text-warning border-warning font-monospace" value="₦{{ '{:,.2f}'.format(mandatory_caution_fee) }}" readonly>
+                  <input type="hidden" class="corp-caution-val" data-enquiry-id="{{ e.enquiry_id }}" value="{{ '%.2f'|format(mandatory_caution_fee) }}">
+                </div>
+
+                <div class="col-md-6">
+                  <label class="form-label text-gold small fw-bold">Agreed Payment Terms</label>
+                  <input type="text" name="terms" class="form-control bg-dark text-white border-secondary" value="{{ latest_q.terms if latest_q and latest_q.terms else 'Bank transfer settlement prior to check-in' }}">
+                </div>
+
+                <div class="col-md-6">
+                  <label class="form-label text-gold small fw-bold">Negotiated Priority Arrangements (Optional)</label>
+                  <input type="text" name="priority_notes" class="form-control bg-dark text-white border-secondary" placeholder="e.g. Early check-in / airport pickup agreed">
+                </div>
+              </div>
+
+              <!-- Live Financial Breakdown Preview -->
+              <div class="p-3 bg-black bg-opacity-50 rounded border border-gold mt-3 small">
+                <div class="fw-bold text-gold mb-2"><i class="fas fa-calculator me-1"></i> Pre-Submission Financial Breakdown</div>
+                <div class="d-flex justify-content-between mb-1">
+                  <span>Gross Accommodation Amount:</span>
+                  <span class="font-monospace" id="previewGross{{ e.enquiry_id }}">₦0.00</span>
+                </div>
+                <div class="d-flex justify-content-between text-info mb-1">
+                  <span>Negotiated Accommodation Discount:</span>
+                  <span class="font-monospace" id="previewDiscount{{ e.enquiry_id }}">-₦0.00</span>
+                </div>
+                <div class="d-flex justify-content-between mb-1">
+                  <span>Net Accommodation Amount:</span>
+                  <span class="font-monospace fw-bold" id="previewNet{{ e.enquiry_id }}">₦0.00</span>
+                </div>
+                <div class="d-flex justify-content-between text-warning mb-1">
+                  <span>Mandatory Refundable Caution Fee (Not Discounted):</span>
+                  <span class="font-monospace" id="previewCaution{{ e.enquiry_id }}">₦{{ "{:,.2f}".format(mandatory_caution_fee) }}</span>
+                </div>
+                <hr class="border-secondary my-2">
+                <div class="d-flex justify-content-between text-gold fs-6 fw-bold">
+                  <span>Total Payable (Bank Transfer):</span>
+                  <span class="font-monospace" id="previewTotal{{ e.enquiry_id }}">₦{{ "{:,.2f}".format(mandatory_caution_fee) }}</span>
+                </div>
+              </div>
+
+              <div class="alert bg-dark border-warning text-light small mt-3 mb-0">
+                <i class="fas fa-info-circle text-warning me-1"></i>
+                <strong>Important:</strong> Submitting this form sets <strong>Booking Status = Confirmed</strong> and reserves the apartment dates, while <strong>Payment Status remains PENDING_PAYMENT</strong>. No receipt is generated and no revenue is recognised until you verify actual receipt of the bank transfer.
+              </div>
+            </div>
+            <div class="modal-footer border-secondary">
+              <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
+              <button type="submit" class="btn btn-success fw-bold"><i class="fas fa-check me-1"></i> Create &amp; Confirm Booking (Payment Pending)</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- Modal 5: Verify Corporate Bank Transfer Received -->
+    {% if e.booking_id and pending_pay and pay_stat_u not in ['VERIFIED', 'PAID', 'SUCCESS'] and e.status != 'cancelled' %}
+    <div class="modal fade text-start" id="verifyPaymentModal{{ e.enquiry_id }}" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content bg-dark border-gold text-light">
+          <form action="{{ url_for('admin_panel.verify_corporate_payment', enquiry_id=e.enquiry_id) }}" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="modal-header border-secondary">
+              <h5 class="modal-title font-serif text-gold"><i class="fas fa-university me-2"></i> Verify Bank Transfer: {{ e.booking.booking_ref }}</h5>
+              <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+              <div class="p-3 bg-secondary bg-opacity-10 rounded border border-secondary mb-3 small">
+                <div class="d-flex justify-content-between mb-1">
+                  <span>Net Accommodation:</span>
+                  <span class="font-monospace">₦{{ "{:,.2f}".format(eff_net) }}</span>
+                </div>
+                <div class="d-flex justify-content-between text-warning mb-1">
+                  <span>Mandatory Refundable Caution Fee:</span>
+                  <span class="font-monospace">₦{{ "{:,.2f}".format(eff_caution) }}</span>
+                </div>
+                <div class="d-flex justify-content-between text-gold fw-bold border-top border-secondary pt-1 mt-1">
+                  <span>Expected Total Payable:</span>
+                  <span class="font-monospace">₦{{ "{:,.2f}".format(eff_total) }}</span>
+                </div>
+              </div>
+
+              <div class="mb-3">
+                <label class="form-label text-gold small fw-bold">Actual Bank-Transfer Reference *</label>
+                <input type="text" name="payment_reference" class="form-control bg-dark text-white border-secondary" placeholder="e.g. GTB-NIP-99887766" required minlength="3" maxlength="100">
+                <div class="form-text text-muted small">Enter the genuine bank reference from the cleared transfer. No synthetic reference will be generated.</div>
+              </div>
+
+              <div class="mb-3">
+                <label class="form-label text-gold small fw-bold">Actual Amount Received in Bank Account (NGN) *</label>
+                <input type="number" step="0.01" name="received_amount" class="form-control bg-dark text-white border-secondary" value="{{ '%.2f'|format(eff_total) }}" required>
+                <div class="form-text text-muted small">Must match total payable including the mandatory ₦{{ "{:,.2f}".format(eff_caution) }} refundable caution fee.</div>
+              </div>
+
+              <p class="small text-muted mb-0">
+                <i class="fas fa-shield-alt text-success me-1"></i> Confirm only after actual funds have arrived. This will mark payment VERIFIED, generate one official receipt, and send confirmation email.
+              </p>
+            </div>
+            <div class="modal-footer border-secondary">
+              <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
+              <button type="submit" class="btn btn-success fw-bold"><i class="fas fa-check-double me-1"></i> Verify Payment &amp; Issue Receipt</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+  {% endfor %}
+{% endif %}
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  function fmtNgn(val) {
+    return '₦' + Number(val || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function updateCorporatePreview(enqId) {
+    const grossEl = document.querySelector('.corp-gross-input[data-enquiry-id="' + enqId + '"]');
+    const discEl = document.querySelector('.corp-discount-input[data-enquiry-id="' + enqId + '"]');
+    const cautEl = document.querySelector('.corp-caution-val[data-enquiry-id="' + enqId + '"]');
+    if (!grossEl || !discEl || !cautEl) return;
+
+    const gross = Math.max(0, parseFloat(grossEl.value) || 0);
+    const disc = Math.max(0, parseFloat(discEl.value) || 0);
+    const net = Math.max(0, gross - disc);
+    const caution = Math.max(0, parseFloat(cautEl.value) || 50000);
+    const total = net + caution;
+
+    const pGross = document.getElementById('previewGross' + enqId);
+    const pDisc = document.getElementById('previewDiscount' + enqId);
+    const pNet = document.getElementById('previewNet' + enqId);
+    const pCaut = document.getElementById('previewCaution' + enqId);
+    const pTot = document.getElementById('previewTotal' + enqId);
+
+    if (pGross) pGross.textContent = fmtNgn(gross);
+    if (pDisc) pDisc.textContent = '-' + fmtNgn(disc);
+    if (pNet) pNet.textContent = fmtNgn(net);
+    if (pCaut) pCaut.textContent = fmtNgn(caution);
+    if (pTot) pTot.textContent = fmtNgn(total);
+  }
+
+  document.querySelectorAll('.corp-gross-input, .corp-discount-input').forEach(function(inp) {
+    const enqId = inp.getAttribute('data-enquiry-id');
+    updateCorporatePreview(enqId);
+    inp.addEventListener('input', function() { updateCorporatePreview(enqId); });
+  });
+});
+</script>
 {% endblock %}

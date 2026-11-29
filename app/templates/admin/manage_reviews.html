@@ -229,90 +229,6 @@
 
                       </ul>
                     </div>
-
-                    <!-- Modal 1: View Review Details -->
-                    <div class="modal fade text-start" id="viewReviewModal{{ r.review_id }}" tabindex="-1" aria-hidden="true">
-                      <div class="modal-dialog modal-lg modal-dialog-centered">
-                        <div class="modal-content bg-dark border-gold text-light">
-                          <div class="modal-header border-secondary">
-                            <h5 class="modal-title font-serif text-gold"><i class="fas fa-star me-2"></i> Guest Review Details: REV-{{ r.review_id }}</h5>
-                            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                          </div>
-                          <div class="modal-body">
-                            <div class="row g-3">
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Guest &amp; Reservation</h6>
-                                <p class="mb-1"><strong>Guest Name:</strong> {{ r.user.full_name if r.user else 'Verified Guest' }}</p>
-                                <p class="mb-1"><strong>Email:</strong> {{ r.user.email if r.user else 'N/A' }}</p>
-                                <p class="mb-1"><strong>Booking Ref:</strong> {{ r.booking.booking_ref if r.booking else 'N/A' }}</p>
-                                <p class="mb-1"><strong>Suite Booked:</strong> {{ r.apartment.title if r.apartment else 'Executive Suite' }}</p>
-                              </div>
-
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Moderation Status</h6>
-                                <p class="mb-1"><strong>Public Visibility:</strong> {% if r.is_public %}<span class="badge bg-success">Visible</span>{% else %}<span class="badge bg-warning text-dark">Hidden (Retained)</span>{% endif %}</p>
-                                <p class="mb-1"><strong>Workflow Status:</strong> {{ r.status }}</p>
-                                <p class="mb-1"><strong>Submitted Date:</strong> {{ r.created_at.strftime('%Y-%m-%d %H:%M:%S') if r.created_at else '' }}</p>
-                              </div>
-
-                              <div class="col-12"><hr class="border-secondary my-2"></div>
-
-                              <div class="col-12">
-                                <h6 class="text-gold fw-bold font-monospace mb-1">Rating &amp; Headline</h6>
-                                <div class="text-warning mb-2 fs-5">
-                                  {% for i in range(1, 6) %}
-                                    {% if i <= r.rating %}
-                                      <i class="fas fa-star"></i>
-                                    {% else %}
-                                      <i class="far fa-star text-muted"></i>
-                                    {% endif %}
-                                  {% endfor %}
-                                  <strong class="text-light ms-2">{{ r.title or 'No Headline' }}</strong>
-                                </div>
-                                <h6 class="text-gold fw-bold font-monospace mb-1">Guest Feedback Comment</h6>
-                                <div class="p-3 bg-secondary bg-opacity-20 rounded border border-secondary text-light">{{ r.comment }}</div>
-                              </div>
-
-                              {% if r.response %}
-                                <div class="col-12 mt-3">
-                                  <h6 class="text-info fw-bold font-monospace mb-1"><i class="fas fa-reply me-1"></i> Management Official Response</h6>
-                                  <div class="p-3 bg-info bg-opacity-10 rounded border border-info text-info">{{ r.response.response }}</div>
-                                </div>
-                              {% endif %}
-                            </div>
-                          </div>
-                          <div class="modal-footer border-secondary">
-                            <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Close</button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- Modal 2: Official Reply -->
-                    <div class="modal fade text-start" id="replyReviewModal{{ r.review_id }}" tabindex="-1" aria-hidden="true">
-                      <div class="modal-dialog modal-dialog-centered">
-                        <div class="modal-content bg-dark border-gold text-light">
-                          <form action="{{ url_for('admin_panel.reply_to_review', review_id=r.review_id) }}" method="POST">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <div class="modal-header border-secondary">
-                              <h5 class="modal-title font-serif text-gold"><i class="fas fa-reply me-2"></i> Management Response: REV-{{ r.review_id }}</h5>
-                              <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                            </div>
-                            <div class="modal-body">
-                              <div class="mb-3">
-                                <label class="form-label text-gold small fw-bold">Official Response Text</label>
-                                <textarea name="response" class="form-control bg-dark text-white border-secondary" rows="4" placeholder="Type official response to the customer review..." required>{{ r.response.response if r.response else '' }}</textarea>
-                              </div>
-                            </div>
-                            <div class="modal-footer border-secondary">
-                              <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
-                              <button type="submit" class="btn btn-gold"><i class="fas fa-paper-plane me-1"></i> Post Response</button>
-                            </div>
-                          </form>
-                        </div>
-                      </div>
-                    </div>
-
                   </td>
                 </tr>
               {% endfor %}
@@ -367,4 +283,91 @@
 
   </div>
 </section>
+
+{% if reviews %}
+  {% for r in reviews %}
+    <!-- Modal 1: View Review Details -->
+    <div class="modal fade text-start" id="viewReviewModal{{ r.review_id }}" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content bg-dark border-gold text-light">
+          <div class="modal-header border-secondary">
+            <h5 class="modal-title font-serif text-gold"><i class="fas fa-star me-2"></i> Guest Review Details: REV-{{ r.review_id }}</h5>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div class="row g-3">
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Guest &amp; Reservation</h6>
+                <p class="mb-1"><strong>Guest Name:</strong> {{ r.user.full_name if r.user else 'Verified Guest' }}</p>
+                <p class="mb-1"><strong>Email:</strong> {{ r.user.email if r.user else 'N/A' }}</p>
+                <p class="mb-1"><strong>Booking Ref:</strong> {{ r.booking.booking_ref if r.booking else 'N/A' }}</p>
+                <p class="mb-1"><strong>Suite Booked:</strong> {{ r.apartment.title if r.apartment else 'Executive Suite' }}</p>
+              </div>
+
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Moderation Status</h6>
+                <p class="mb-1"><strong>Public Visibility:</strong> {% if r.is_public %}<span class="badge bg-success">Visible</span>{% else %}<span class="badge bg-warning text-dark">Hidden (Retained)</span>{% endif %}</p>
+                <p class="mb-1"><strong>Workflow Status:</strong> {{ r.status }}</p>
+                <p class="mb-1"><strong>Submitted Date:</strong> {{ r.created_at.strftime('%Y-%m-%d %H:%M:%S') if r.created_at else '' }}</p>
+              </div>
+
+              <div class="col-12"><hr class="border-secondary my-2"></div>
+
+              <div class="col-12">
+                <h6 class="text-gold fw-bold font-monospace mb-1">Rating &amp; Headline</h6>
+                <div class="text-warning mb-2 fs-5">
+                  {% for i in range(1, 6) %}
+                    {% if i <= r.rating %}
+                      <i class="fas fa-star"></i>
+                    {% else %}
+                      <i class="far fa-star text-muted"></i>
+                    {% endif %}
+                  {% endfor %}
+                  <strong class="text-light ms-2">{{ r.title or 'No Headline' }}</strong>
+                </div>
+                <h6 class="text-gold fw-bold font-monospace mb-1">Guest Feedback Comment</h6>
+                <div class="p-3 bg-secondary bg-opacity-20 rounded border border-secondary text-light">{{ r.comment }}</div>
+              </div>
+
+              {% if r.response %}
+                <div class="col-12 mt-3">
+                  <h6 class="text-info fw-bold font-monospace mb-1"><i class="fas fa-reply me-1"></i> Management Official Response</h6>
+                  <div class="p-3 bg-info bg-opacity-10 rounded border border-info text-info">{{ r.response.response }}</div>
+                </div>
+              {% endif %}
+            </div>
+          </div>
+          <div class="modal-footer border-secondary">
+            <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 2: Official Reply -->
+    <div class="modal fade text-start" id="replyReviewModal{{ r.review_id }}" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content bg-dark border-gold text-light">
+          <form action="{{ url_for('admin_panel.reply_to_review', review_id=r.review_id) }}" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="modal-header border-secondary">
+              <h5 class="modal-title font-serif text-gold"><i class="fas fa-reply me-2"></i> Management Response: REV-{{ r.review_id }}</h5>
+              <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+              <div class="mb-3">
+                <label class="form-label text-gold small fw-bold">Official Response Text</label>
+                <textarea name="response" class="form-control bg-dark text-white border-secondary" rows="4" placeholder="Type official response to the customer review..." required>{{ r.response.response if r.response else '' }}</textarea>
+              </div>
+            </div>
+            <div class="modal-footer border-secondary">
+              <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
+              <button type="submit" class="btn btn-gold"><i class="fas fa-paper-plane me-1"></i> Post Response</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  {% endfor %}
+{% endif %}
 {% endblock %}

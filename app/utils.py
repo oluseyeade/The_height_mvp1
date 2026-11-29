@@ -231,18 +231,3 @@ def clear_booking_session():
         session.pop('booking_session', None)
         session.pop('referral_code', None)
         session.pop('referral_method', None)
-
-def save_uploaded_file(file_obj, relative_dir="properties", filename_prefix="prop"):
-    """
-    Production File Storage Abstraction Layer for Local & Railway Persistent Volumes.
-    Returns (relative_url, absolute_filepath).
-    """
-    ext = file_obj.filename.rsplit('.', 1)[-1].lower() if file_obj and file_obj.filename and '.' in file_obj.filename else 'jpg'
-    safe_filename = f"{filename_prefix}_{uuid.uuid4().hex[:8]}.{ext}"
-
-    upload_dir = os.path.join(current_app.config['UPLOAD_FOLDER'], relative_dir)
-    os.makedirs(upload_dir, exist_ok=True)
-    local_filepath = os.path.join(upload_dir, safe_filename)
-    file_obj.save(local_filepath)
-    rel_url = f"uploads/{relative_dir}/{safe_filename}"
-    return rel_url, local_filepath

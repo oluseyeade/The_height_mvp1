@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+
+{% block title %}Save Your Recovery Codes | The Height AMRS{% endblock %}
+
+{% block content %}
+<section class="py-5 position-relative min-vh-100 d-flex align-items-center" style="background: radial-gradient(circle at top right, rgba(212, 175, 55, 0.15), transparent 60%), radial-gradient(circle at bottom left, rgba(15, 23, 42, 0.95), #0b0f19);">
+  <div class="container py-4">
+    <div class="row justify-content-center">
+      <div class="col-12 col-md-9 col-lg-6">
+
+        <div class="card bg-dark border-gold text-white shadow-lg rounded-4 overflow-hidden" style="background: rgba(15, 23, 42, 0.92) !important; border: 1px solid rgba(212, 175, 55, 0.4);">
+          <div class="card-header bg-transparent border-bottom border-gold py-4 text-center">
+            <div class="d-inline-flex align-items-center justify-content-center rounded-circle mb-3" style="width: 68px; height: 68px; background: rgba(212, 175, 55, 0.15); border: 1px solid rgba(212, 175, 55, 0.45);">
+              <i class="fas fa-key fs-2 text-gold"></i>
+            </div>
+            <h3 class="fw-bold text-white font-serif mb-1">{{ context_title or 'Your Single-Use Recovery Codes' }}</h3>
+            <p class="text-gold small mb-0 tracking-wide">SHOWN ONCE ONLY &bull; STORE SECURELY OFFLINE</p>
+          </div>
+
+          <div class="card-body p-4 p-md-5">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+              {% if messages %}
+                {% for category, message in messages %}
+                  <div class="alert alert-{{ category if category != 'error' else 'danger' }} border-0 rounded-3 shadow-sm mb-4" role="alert">
+                    {{ message }}
+                  </div>
+                {% endfor %}
+              {% endif %}
+            {% endwith %}
+
+            <div class="alert alert-warning bg-dark border-warning text-light small mb-4">
+              <i class="fas fa-exclamation-triangle text-warning me-2"></i>
+              <strong>Important:</strong> Save these <strong>8 single-use recovery codes</strong> in a secure password manager or offline safe right now. For your security, only salted hashes are stored in the database and these codes will <strong>never be shown again</strong>.
+            </div>
+
+            <div class="row g-2 mb-4" id="recoveryCodesGrid">
+              {% for code in recovery_codes %}
+                <div class="col-6">
+                  <div class="p-2 text-center rounded bg-black border border-secondary font-monospace text-gold fw-bold fs-6 user-select-all" style="letter-spacing: 0.12em;">
+                    {{ code }}
+                  </div>
+                </div>
+              {% endfor %}
+            </div>
+
+            <div class="d-flex gap-2 mb-4">
+              <button type="button" class="btn btn-outline-light btn-sm flex-fill" onclick="window.print()">
+                <i class="fas fa-print me-1"></i> Print Codes
+              </button>
+              <button type="button" class="btn btn-outline-warning btn-sm flex-fill" id="copyCodesBtn">
+                <i class="fas fa-copy me-1"></i> Copy All Codes
+              </button>
+            </div>
+
+            <a href="{{ return_url or url_for('superadmin_panel.dashboard') }}" class="btn btn-gold btn-lg w-100 py-3 fw-bold text-uppercase tracking-wider shadow">
+              <i class="fas fa-shield-alt me-2"></i> {{ return_label or 'Continue to Super Admin Dashboard' }}
+            </a>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+</section>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const btn = document.getElementById('copyCodesBtn');
+  if (btn) {
+    btn.addEventListener('click', function() {
+      const codes = Array.from(document.querySelectorAll('#recoveryCodesGrid .font-monospace')).map(el => el.textContent.trim()).join('\n');
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(codes).then(function() {
+          btn.innerHTML = '<i class="fas fa-check me-1"></i> Copied';
+        });
+      }
+    });
+  }
+});
+</script>
+{% endblock %}

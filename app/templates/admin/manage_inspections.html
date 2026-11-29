@@ -172,60 +172,6 @@
                         {% endif %}
                       </ul>
                     </div>
-
-                    <!-- Modal: View Inspection Details -->
-                    <div class="modal fade text-start" id="viewInspectionModal{{ i.inspection_id }}" tabindex="-1" aria-hidden="true">
-                      <div class="modal-dialog modal-lg modal-dialog-centered">
-                        <div class="modal-content bg-dark border-gold text-light">
-                          <div class="modal-header border-secondary">
-                            <h5 class="modal-title font-serif text-gold"><i class="fas fa-clipboard-check me-2"></i> Checkout Inspection Report: INSP-{{ i.inspection_id }}</h5>
-                            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                          </div>
-                          <div class="modal-body">
-                            <div class="row g-3">
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Reservation &amp; Guest Info</h6>
-                                <p class="mb-1"><strong>Guest Name:</strong> {{ i.booking.guest_name if i.booking else 'Guest' }}</p>
-                                <p class="mb-1"><strong>Booking Ref:</strong> {{ i.booking.booking_ref if i.booking else 'N/A' }}</p>
-                                <p class="mb-1"><strong>Caution Fee Paid:</strong> ₦{{ "{:,.2f}".format(i.booking.caution_fee_amount or 50000.00) }}</p>
-                              </div>
-
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Inspection Status</h6>
-                                <p class="mb-1"><strong>Overall Condition:</strong> {{ i.property_condition|capitalize }}</p>
-                                <p class="mb-1"><strong>Furniture &amp; Electronics:</strong> {{ i.furniture_status }} / {{ i.electronics_status }}</p>
-                                <p class="mb-1"><strong>Keys Returned:</strong> {{ i.keys_status }}</p>
-                              </div>
-
-                              <div class="col-12"><hr class="border-secondary my-2"></div>
-
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Damage &amp; Deductions</h6>
-                                <p class="mb-1"><strong>Damage Found:</strong> {% if i.damage_found %}<span class="badge bg-danger">YES</span>{% else %}<span class="badge bg-success">NO</span>{% endif %}</p>
-                                <p class="mb-1 text-danger"><strong>Estimated Repair Cost:</strong> ₦{{ "{:,.2f}".format(i.estimated_repair_cost or 0.00) }}</p>
-                              </div>
-
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Recommendation</h6>
-                                <p class="mb-1"><strong>Recommendation:</strong> <span class="badge bg-warning text-dark font-monospace">{{ i.recommendation }}</span></p>
-                                <p class="mb-1"><strong>Approval Status:</strong> {{ i.approval_status }}</p>
-                              </div>
-
-                              {% if i.damage_description %}
-                                <div class="col-12">
-                                  <h6 class="text-gold fw-bold font-monospace mb-1">Damage Description &amp; Itemized Notes</h6>
-                                  <div class="p-3 bg-danger bg-opacity-10 rounded border border-danger text-light">{{ i.damage_description }}</div>
-                                </div>
-                              {% endif %}
-                            </div>
-                          </div>
-                          <div class="modal-footer border-secondary">
-                            <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Close</button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
                   </td>
                 </tr>
               {% endfor %}
@@ -280,6 +226,63 @@
 
   </div>
 </section>
+
+{% if inspections %}
+  {% for i in inspections %}
+    <!-- Modal: View Inspection Details -->
+    <div class="modal fade text-start" id="viewInspectionModal{{ i.inspection_id }}" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content bg-dark border-gold text-light">
+          <div class="modal-header border-secondary">
+            <h5 class="modal-title font-serif text-gold"><i class="fas fa-clipboard-check me-2"></i> Checkout Inspection Report: INSP-{{ i.inspection_id }}</h5>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div class="row g-3">
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Reservation &amp; Guest Info</h6>
+                <p class="mb-1"><strong>Guest Name:</strong> {{ i.booking.guest_name if i.booking else 'Guest' }}</p>
+                <p class="mb-1"><strong>Booking Ref:</strong> {{ i.booking.booking_ref if i.booking else 'N/A' }}</p>
+                <p class="mb-1"><strong>Caution Fee Paid:</strong> ₦{{ "{:,.2f}".format(i.booking.caution_fee_amount or 50000.00) }}</p>
+              </div>
+
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Inspection Status</h6>
+                <p class="mb-1"><strong>Overall Condition:</strong> {{ i.property_condition|capitalize }}</p>
+                <p class="mb-1"><strong>Furniture &amp; Electronics:</strong> {{ i.furniture_status }} / {{ i.electronics_status }}</p>
+                <p class="mb-1"><strong>Keys Returned:</strong> {{ i.keys_status }}</p>
+              </div>
+
+              <div class="col-12"><hr class="border-secondary my-2"></div>
+
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Damage &amp; Deductions</h6>
+                <p class="mb-1"><strong>Damage Found:</strong> {% if i.damage_found %}<span class="badge bg-danger">YES</span>{% else %}<span class="badge bg-success">NO</span>{% endif %}</p>
+                <p class="mb-1 text-danger"><strong>Estimated Repair Cost:</strong> ₦{{ "{:,.2f}".format(i.estimated_repair_cost or 0.00) }}</p>
+              </div>
+
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Recommendation</h6>
+                <p class="mb-1"><strong>Recommendation:</strong> <span class="badge bg-warning text-dark font-monospace">{{ i.recommendation }}</span></p>
+                <p class="mb-1"><strong>Approval Status:</strong> {{ i.approval_status }}</p>
+              </div>
+
+              {% if i.damage_description %}
+                <div class="col-12">
+                  <h6 class="text-gold fw-bold font-monospace mb-1">Damage Description &amp; Itemized Notes</h6>
+                  <div class="p-3 bg-danger bg-opacity-10 rounded border border-danger text-light">{{ i.damage_description }}</div>
+                </div>
+              {% endif %}
+            </div>
+          </div>
+          <div class="modal-footer border-secondary">
+            <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  {% endfor %}
+{% endif %}
 
 <!-- Modal: Submit New Room Inspection -->
 <div class="modal fade text-start" id="submitInspectionModal" tabindex="-1" aria-hidden="true">

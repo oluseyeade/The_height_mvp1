@@ -127,9 +127,7 @@
   <!-- Reusable Global Loading Indicator Overlay -->
   <div id="globalLoadingOverlay" class="global-loading-overlay d-none" role="status" aria-live="polite" aria-busy="true">
     <div class="glass-card loading-card text-center p-4">
-      <div class="spinner-border text-gold mb-3" style="width: 3rem; height: 3rem;" role="status">
-        <span class="visually-hidden">Loading...</span>
-      </div>
+      <img src="{{ url_for('static', filename='images/THA.gif') }}" alt="Loading..." class="mb-3" style="width: 2rem; height: 2rem;">
       <div class="h5 fw-bold text-white mb-1" id="globalLoadingTitle">Processing Request</div>
       <div class="small text-gold font-monospace" id="globalLoadingSubtitle">Please wait a moment...</div>
     </div>
@@ -142,6 +140,11 @@
   <script>
     (function() {
       'use strict';
+
+      if (window.__theHeightSubmitGuardInitialized) {
+        return;
+      }
+      window.__theHeightSubmitGuardInitialized = true;
 
       function showLoading(title, subtitle) {
         var overlay = document.getElementById('globalLoadingOverlay');
@@ -164,59 +167,142 @@
         }
       }
 
+      function resetFormSubmissionState(form) {
+        if (!form || !form.dataset) return;
+        delete form.dataset.submitting;
+        var proxies = form.querySelectorAll('input[type="hidden"][data-submit-guard-proxy="1"]');
+        proxies.forEach(function(proxy) {
+          if (proxy.parentNode) {
+            proxy.parentNode.removeChild(proxy);
+          }
+        });
+        var submitButtons = form.querySelectorAll('button[type="submit"], button:not([type]), input[type="submit"]');
+        submitButtons.forEach(function(btn) {
+          if (btn.dataset && btn.dataset.disabledBySubmitGuard === '1') {
+            btn.disabled = false;
+            delete btn.dataset.disabledBySubmitGuard;
+          }
+          btn.style.pointerEvents = '';
+          btn.style.opacity = '';
+        });
+      }
+
+      function resetAllFormsSubmissionState() {
+        var forms = document.querySelectorAll('form');
+        forms.forEach(resetFormSubmissionState);
+        hideLoading();
+      }
+
+      function bindFormSubmitGuard(form) {
+        if (!form || !form.dataset || form.dataset.submitGuardBound === '1') {
+          return;
+        }
+        form.dataset.submitGuardBound = '1';
+
+        form.addEventListener('keydown', function(e) {
+          var method = (form.getAttribute('method') || 'GET').toUpperCase();
+          if (method !== 'POST' || form.dataset.allowMultiSubmit === 'true') {
+            return;
+          }
+          var isEnter = (e.key === 'Enter' || e.keyCode === 13);
+          if (isEnter && form.dataset.submitting === '1') {
+            e.preventDefault();
+            if (typeof e.stopImmediatePropagation === 'function') {
+              e.stopImmediatePropagation();
+            }
+          }
+        });
+
+        form.addEventListener('submit', function(e) {
+          var method = (form.getAttribute('method') || 'GET').toUpperCase();
+          if (method !== 'POST' || form.dataset.allowMultiSubmit === 'true') {
+            return;
+          }
+
+          if (e.defaultPrevented) {
+            return;
+          }
+
+          // Block any duplicate submission (click or Enter) while the first submission is in flight
+          if (form.dataset.submitting === '1') {
+            e.preventDefault();
+            if (typeof e.stopImmediatePropagation === 'function') {
+              e.stopImmediatePropagation();
+            }
+            return;
+          }
+
+          // Check HTML5 validity: if form is invalid, do not lock or show loading overlay
+          if (typeof form.checkValidity === 'function' && !form.checkValidity()) {
+            return;
+          }
+
+          form.dataset.submitting = '1';
+
+          var formId = form.getAttribute('id') || '';
+          var actionUrl = form.getAttribute('action') || form.action || '';
+          var customTitle = 'Processing Request';
+          var customSub = 'Please wait while we complete your transaction...';
+
+          var enctype = (form.getAttribute('enctype') || '').toLowerCase();
+          if (actionUrl.indexOf('/gallery') !== -1 || enctype.indexOf('multipart') !== -1) {
+            customTitle = 'Uploading Images';
+            customSub = 'Validating and saving apartment gallery photos...';
+          } else if (actionUrl.indexOf('/payments/') !== -1 || formId.indexOf('paystack') !== -1) {
+            customTitle = 'Initializing Payment';
+            customSub = 'Connecting to Paystack secure gateway...';
+          } else if (actionUrl.indexOf('/bookings/') !== -1) {
+            customTitle = 'Reserving Apartment';
+            customSub = 'Confirming date availability & calculating fees...';
+          } else if (actionUrl.indexOf('/auth/login') !== -1 || actionUrl.indexOf('/admin/login') !== -1 || actionUrl.indexOf('/auth/register') !== -1) {
+            customTitle = 'Authenticating';
+            customSub = 'Verifying credentials...';
+          }
+
+          showLoading(customTitle, customSub);
+
+          // Preserve submitter name/value before disabling submit buttons so multi-action forms keep payload parity
+          var submitter = e.submitter || null;
+          if (submitter && submitter.name && !submitter.disabled) {
+            var hiddenProxy = document.createElement('input');
+            hiddenProxy.type = 'hidden';
+            hiddenProxy.name = submitter.name;
+            hiddenProxy.value = submitter.value || '';
+            hiddenProxy.setAttribute('data-submit-guard-proxy', '1');
+            form.appendChild(hiddenProxy);
+          }
+
+          // Disable submit buttons to block repeated clicks and repeated Enter submissions
+          var submitButtons = form.querySelectorAll('button[type="submit"], button:not([type]), input[type="submit"]');
+          submitButtons.forEach(function(btn) {
+            if (!btn.disabled) {
+              btn.disabled = true;
+              if (btn.dataset) {
+                btn.dataset.disabledBySubmitGuard = '1';
+              }
+            }
+            btn.style.pointerEvents = 'none';
+            btn.style.opacity = '0.7';
+          });
+        });
+      }
+
       // Expose globally for optional custom JS callers
       window.showGlobalLoading = showLoading;
       window.hideGlobalLoading = hideLoading;
+      window.resetAllFormsSubmissionState = resetAllFormsSubmissionState;
 
-      // Automatically hide spinner on initial load and browser back/forward cache navigation
-      window.addEventListener('pageshow', function(event) {
-        hideLoading();
+      // Automatically hide spinner and reset form submission state on initial load and browser back/forward cache navigation
+      window.addEventListener('pageshow', function() {
+        resetAllFormsSubmissionState();
       });
 
       document.addEventListener('DOMContentLoaded', function() {
-        hideLoading();
+        resetAllFormsSubmissionState();
 
         // Attach double-submission protection & spinner trigger to state-changing POST forms
         var forms = document.querySelectorAll('form');
-        forms.forEach(function(form) {
-          form.addEventListener('submit', function(e) {
-            // Check HTML5 validity: if form is invalid, do not show loading overlay
-            if (typeof form.checkValidity === 'function' && !form.checkValidity()) {
-              return;
-            }
-
-            var method = (form.getAttribute('method') || 'GET').toUpperCase();
-            if (method === 'POST') {
-              var formId = form.getAttribute('id') || '';
-              var customTitle = 'Processing Request';
-              var customSub = 'Please wait while we complete your transaction...';
-
-              var enctype = (form.getAttribute('enctype') || '').toLowerCase();
-              if (form.action.indexOf('/gallery') !== -1 || enctype.indexOf('multipart') !== -1) {
-                customTitle = 'Uploading Images';
-                customSub = 'Validating and saving apartment gallery photos...';
-              } else if (form.action.indexOf('/payments/') !== -1 || formId.indexOf('paystack') !== -1) {
-                customTitle = 'Initializing Payment';
-                customSub = 'Connecting to Paystack secure gateway...';
-              } else if (form.action.indexOf('/bookings/') !== -1) {
-                customTitle = 'Reserving Apartment';
-                customSub = 'Confirming date availability & calculating fees...';
-              } else if (form.action.indexOf('/auth/login') !== -1 || form.action.indexOf('/admin/login') !== -1 || form.action.indexOf('/auth/register') !== -1) {
-                customTitle = 'Authenticating';
-                customSub = 'Verifying credentials...';
-              }
-
-              showLoading(customTitle, customSub);
-
-              // Protect against accidental double-clicks by setting pointer-events on submit button
-              var submitButtons = form.querySelectorAll('button[type="submit"], input[type="submit"]');
-              submitButtons.forEach(function(btn) {
-                btn.style.pointerEvents = 'none';
-                btn.style.opacity = '0.7';
-              });
-            }
-          });
-        });
+        forms.forEach(bindFormSubmitGuard);
       });
     })();
   </script>

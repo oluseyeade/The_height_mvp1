@@ -1,4 +1,5 @@
 import os
+from email.utils import parseaddr
 from dotenv import load_dotenv
 
 basedir = os.path.abspath(os.path.dirname(__file__))
@@ -148,6 +149,67 @@ def get_production_database_url():
     _log_safe_db_diagnostics(db_uri, resolved_source, is_production=is_prod_env)
     return db_uri
 
+def _normalize_mail_sender(raw_sender, default_name='The Height Apartments', default_email='info@theheightapartments.com'):
+    """
+    Normalizes either a bare email ('info@theheightapartments.com') or an RFC 5322
+    address ('The Height Apartments <info@theheightapartments.com>') into a clean
+    (display_name, email_address) tuple without double-wrapping.
+    """
+    fallback_name = (default_name or 'The Height Apartments').strip() or 'The Height Apartments'
+    fallback_email = (default_email or 'info@theheightapartments.com').strip() or 'info@theheightapartments.com'
+
+    if isinstance(raw_sender, (tuple, list)) and len(raw_sender) >= 2:
+        raw_name = str(raw_sender[0] or '').strip()
+        parsed_name, parsed_email = parseaddr(str(raw_sender[1] or '').strip())
+        final_email = (parsed_email or '').strip()
+        if not final_email or '@' not in final_email:
+            final_email = fallback_email
+        final_name = raw_name or parsed_name.strip() or fallback_name
+        return (final_name, final_email)
+
+    raw_str = str(raw_sender or '').strip()
+    if not raw_str:
+        return (fallback_name, fallback_email)
+
+    parsed_name, parsed_email = parseaddr(raw_str)
+    final_email = (parsed_email or '').strip()
+    if not final_email or '@' not in final_email:
+        final_email = fallback_email
+    final_name = parsed_name.strip() or fallback_name
+    return (final_name, final_email)
+
+
+def _resolve_mail_transport_settings(raw_port, raw_use_tls, raw_use_ssl):
+    """
+    Resolves (MAIL_PORT, MAIL_USE_TLS, MAIL_USE_SSL) cleanly:
+      - Evaluates MAIL_USE_TLS and MAIL_USE_SSL before choosing default MAIL_PORT.
+      - Preserves primary Zoho SSL default: port 465, MAIL_USE_SSL=True, MAIL_USE_TLS=False.
+      - When MAIL_PORT is unset and STARTTLS is enabled without SSL, defaults to port 587.
+      - Explicit MAIL_PORT always takes precedence.
+    """
+    use_tls = (str(raw_use_tls).strip().lower() in ('true', 'on', '1')) if raw_use_tls is not None else False
+    if raw_use_ssl is not None and str(raw_use_ssl).strip() != '':
+        use_ssl = str(raw_use_ssl).strip().lower() in ('true', 'on', '1')
+    else:
+        use_ssl = not use_tls
+
+    raw_port_str = str(raw_port).strip() if raw_port is not None else ''
+    if raw_port_str:
+        port = int(raw_port_str)
+    else:
+        port = 587 if (use_tls and not use_ssl) else 465
+
+    return port, use_tls, use_ssl
+
+
+def _parse_totp_valid_window(raw_value, default=1):
+    try:
+        parsed = int(str(raw_value).strip()) if raw_value is not None and str(raw_value).strip() != '' else default
+    except (TypeError, ValueError):
+        parsed = default
+    return max(0, min(parsed, 1))
+
+
 _get_database_url = get_production_database_url
 get_database_uri = get_production_database_url
 
@@ -164,16 +226,44 @@ class Config:
 
     # File upload configurations
     UPLOAD_FOLDER = os.path.join(basedir, 'app', 'static', 'uploads')
-    MAX_CONTENT_LENGTH = int(os.environ.get('MAX_CONTENT_LENGTH', str(16 * 1024 * 1024)))
+    MAX_CONTENT_LENGTH = int(os.environ.get('MAX_CONTENT_LENGTH', str(48 * 1024 * 1024)))
+    MAX_GALLERY_UPLOAD_FILES = int(os.environ.get('MAX_GALLERY_UPLOAD_FILES', '10'))
     ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'pdf'}
 
-    # Mail configuration
-    MAIL_SERVER = os.environ.get('MAIL_SERVER', 'smtp.gmail.com')
-    MAIL_PORT = int(os.environ.get('MAIL_PORT', 587))
-    MAIL_USE_TLS = os.environ.get('MAIL_USE_TLS', 'True').lower() in ['true', 'on', '1']
-    MAIL_USERNAME = os.environ.get('MAIL_USERNAME')
-    MAIL_PASSWORD = os.environ.get('MAIL_PASSWORD')
-    MAIL_DEFAULT_SENDER = os.environ.get('MAIL_DEFAULT_SENDER', 'notifications@theheightapartment.com')
+    # Private Persistent Media Storage Configuration (Room Gallery, Payment Proofs, Legacy Recovery)
+    # Precedence:
+    #   - Mount (when REQUIRE_PERSISTENT_MEDIA_VOLUME=True):
+    #       1. PRIVATE_VOLUME_MOUNT_PATH
+    #       2. RAILWAY_VOLUME_MOUNT_PATH (only when mounted outside app/static)
+    #   - Media root:
+    #       1. PRIVATE_MEDIA_ROOT (must be a strict child directory inside the validated mount)
+    #       2. PRIVATE_VOLUME_MOUNT_PATH/private_uploads
+    #       3. RAILWAY_VOLUME_MOUNT_PATH/private_uploads (only when outside app/static)
+    #       4. EXPECTED_RAILWAY_VOLUME_MOUNT_PATH/private_uploads (when persistent volume required)
+    #       5. <app.instance_path>/private_uploads (local development & isolated testing)
+    # Note: Configuration variables alone never prove a genuine mounted persistent volume.
+    PRIVATE_VOLUME_MOUNT_PATH = (os.environ.get('PRIVATE_VOLUME_MOUNT_PATH') or '').strip() or None
+    EXPECTED_RAILWAY_VOLUME_MOUNT_PATH = (os.environ.get('EXPECTED_RAILWAY_VOLUME_MOUNT_PATH') or '/app/instance').strip()
+    PRIVATE_MEDIA_ROOT = (os.environ.get('PRIVATE_MEDIA_ROOT') or '').strip() or None
+    REQUIRE_PERSISTENT_MEDIA_VOLUME = False
+
+    # Mail configuration (Zoho Mail SMTP: SSL port 465 primary; STARTTLS port 587 supported)
+    MAIL_SERVER = (os.environ.get('MAIL_SERVER') or 'smtppro.zoho.com').strip()
+    MAIL_PORT, MAIL_USE_TLS, MAIL_USE_SSL = _resolve_mail_transport_settings(
+        os.environ.get('MAIL_PORT'),
+        os.environ.get('MAIL_USE_TLS'),
+        os.environ.get('MAIL_USE_SSL'),
+    )
+    MAIL_USERNAME = (os.environ.get('MAIL_USERNAME') or '').strip()
+    MAIL_PASSWORD = os.environ.get('MAIL_PASSWORD') or ''
+    MAIL_SENDER_NAME = (os.environ.get('MAIL_SENDER_NAME') or 'The Height Apartments').strip()
+    _raw_default_sender = (os.environ.get('MAIL_DEFAULT_SENDER') or 'info@theheightapartments.com').strip()
+    MAIL_DEFAULT_SENDER = _normalize_mail_sender(
+        _raw_default_sender,
+        default_name=MAIL_SENDER_NAME,
+        default_email='info@theheightapartments.com'
+    )
+    MAIL_TIMEOUT = int(os.environ.get('MAIL_TIMEOUT') or 15)
 
     # Paystack configuration
     PAYSTACK_PUBLIC_KEY = os.environ.get('PAYSTACK_PUBLIC_KEY', '')
@@ -197,8 +287,41 @@ class Config:
     WHATSAPP_API_TOKEN = os.environ.get('WHATSAPP_API_TOKEN', '')
     WHATSAPP_PHONE_NUMBER = os.environ.get('WHATSAPP_PHONE_NUMBER', '')
 
-    # Local Upload Storage Backend Configuration
-    STORAGE_BACKEND = os.environ.get('STORAGE_BACKEND', 'local').lower()
+    # Super Admin Three-Layer MFA Configuration (Zoho Mail OTP + Google Authenticator TOTP)
+    # SUPERADMIN_2FA_EMAIL must match the strictly approved recipient mailbox (fail-closed).
+    APPROVED_SUPERADMIN_2FA_EMAIL = 'wolajide@icloud.com'
+    SUPERADMIN_2FA_EMAIL = (os.environ.get('SUPERADMIN_2FA_EMAIL') or '').strip()
+    SUPERADMIN_TOTP_ENCRYPTION_KEY = (os.environ.get('SUPERADMIN_TOTP_ENCRYPTION_KEY') or '').strip()
+    SUPERADMIN_TOTP_ISSUER = (os.environ.get('SUPERADMIN_TOTP_ISSUER') or 'The Height Apartments').strip() or 'The Height Apartments'
+    SUPERADMIN_TOTP_VALID_WINDOW = _parse_totp_valid_window(os.environ.get('SUPERADMIN_TOTP_VALID_WINDOW'), default=1)
+
+    # Private Media Storage Backend Configuration ('local' or 's3')
+    # - 'local': Filesystem-backed private media storage (local dev / isolated tests /
+    #            single non-static persistent volume).
+    # - 's3':    Private S3-compatible object storage (Railway Storage Buckets, Amazon S3,
+    #            Cloudflare R2) using server-side credentials only. Existing public room
+    #            photos under app/static/uploads/ remain strictly on local static storage.
+    # Railway Storage Bucket variable mapping (configured explicitly in Railway Variables;
+    # not auto-read from provider-specific variable names):
+    #   STORAGE_BACKEND=s3
+    #   S3_BUCKET=${{<BucketName>.BUCKET}}
+    #   S3_ENDPOINT_URL=${{<BucketName>.ENDPOINT}}
+    #   S3_REGION=${{<BucketName>.REGION}}
+    #   S3_ACCESS_KEY_ID=${{<BucketName>.ACCESS_KEY_ID}}
+    #   S3_SECRET_ACCESS_KEY=${{<BucketName>.SECRET_ACCESS_KEY}}
+    STORAGE_BACKEND = (os.environ.get('STORAGE_BACKEND') or 'local').strip().lower()
+    S3_BUCKET = (os.environ.get('S3_BUCKET') or '').strip()
+    S3_ENDPOINT_URL = (os.environ.get('S3_ENDPOINT_URL') or '').strip() or None
+    S3_REGION = (os.environ.get('S3_REGION') or 'auto').strip() or 'auto'
+    S3_ACCESS_KEY_ID = (os.environ.get('S3_ACCESS_KEY_ID') or '').strip()
+    S3_SECRET_ACCESS_KEY = (os.environ.get('S3_SECRET_ACCESS_KEY') or '').strip()
+    S3_ADDRESSING_STYLE = (os.environ.get('S3_ADDRESSING_STYLE') or 'auto').strip().lower()
+    S3_CONNECT_TIMEOUT = (os.environ.get('S3_CONNECT_TIMEOUT') or '5').strip()
+    S3_READ_TIMEOUT = (os.environ.get('S3_READ_TIMEOUT') or '15').strip()
+    S3_MAX_ATTEMPTS = (os.environ.get('S3_MAX_ATTEMPTS') or '2').strip()
+    S3_KEY_PREFIX = (os.environ.get('S3_KEY_PREFIX') or '').strip()
+    _raw_s3_health_ttl = (os.environ.get('S3_HEALTH_PROBE_CACHE_TTL') or '').strip()
+    S3_HEALTH_PROBE_CACHE_TTL = max(0, int(_raw_s3_health_ttl)) if _raw_s3_health_ttl.isdigit() else 30
 
     # Security & Reverse Proxy Settings
     USE_PROXY_FIX = os.environ.get('USE_PROXY_FIX', 'True').lower() in ['true', 'on', '1']
@@ -231,7 +354,9 @@ class LazyProductionURI:
         return get_production_database_url()
 
 class ProductionConfig(Config):
+    FLASK_ENV = 'production'
     DEBUG = False
+    MAIL_SUPPRESS_SEND = False
 
     SECRET_KEY = os.environ.get('SECRET_KEY')
 
@@ -252,6 +377,23 @@ class TestingConfig(Config):
     WTF_CSRF_ENABLED = False
     SQLALCHEMY_DATABASE_URI = os.environ.get('TEST_DATABASE_URL', 'sqlite:///test_runner.db')
     SQLALCHEMY_ENGINE_OPTIONS = {}
+    # Safe mocked mail defaults for isolated automated tests (never connects to live SMTP)
+    MAIL_SERVER = 'smtppro.zoho.com'
+    MAIL_PORT = 465
+    MAIL_USE_SSL = True
+    MAIL_USE_TLS = False
+    MAIL_USERNAME = 'info@theheightapartments.com'
+    MAIL_PASSWORD = 'test-mock-smtp-password'
+    MAIL_SENDER_NAME = 'The Height Apartments'
+    MAIL_DEFAULT_SENDER = ('The Height Apartments', 'info@theheightapartments.com')
+    MAIL_TIMEOUT = 15
+    MAIL_SUPPRESS_SEND = True
+    # Isolated test-only Super Admin MFA defaults (never used outside TestingConfig)
+    SUPERADMIN_2FA_EMAIL = 'wolajide@icloud.com'
+    SUPERADMIN_TOTP_ENCRYPTION_KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY='
+    SUPERADMIN_TOTP_ISSUER = 'The Height Apartments'
+    SUPERADMIN_TOTP_VALID_WINDOW = 1
+    S3_HEALTH_PROBE_CACHE_TTL = 0
 
 config = {
     'development': DevelopmentConfig,

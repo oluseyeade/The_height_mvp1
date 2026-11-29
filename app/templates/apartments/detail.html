@@ -5,9 +5,325 @@
 {% block extra_css %}
 <!-- FullCalendar 6 CSS -->
 <link href="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.8/index.global.min.css" rel="stylesheet">
+<style>
+  /* Scoped Booking.com-inspired Photographic Gallery — The Height Dark & Gold Identity */
+  .tha-gallery-shell {
+    position: relative;
+    border-radius: 12px;
+    overflow: hidden;
+    background-color: #0b0c10;
+    border: 1px solid rgba(212, 175, 55, 0.35);
+  }
+  .tha-gallery-mosaic {
+    display: grid;
+    gap: 8px;
+    padding: 8px;
+  }
+  .tha-tile {
+    position: relative;
+    overflow: hidden;
+    border-radius: 8px;
+    background-color: #08090c;
+    cursor: pointer;
+    border: 0;
+    padding: 0;
+    display: block;
+    width: 100%;
+    text-align: left;
+  }
+  .tha-tile img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 0.28s ease, opacity 0.2s ease;
+  }
+  .tha-tile:hover img {
+    transform: scale(1.025);
+  }
+  .tha-tile-more-scrim {
+    position: absolute;
+    inset: 0;
+    background: rgba(8, 9, 12, 0.62);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    transition: background 0.2s ease;
+  }
+  .tha-tile:hover .tha-tile-more-scrim {
+    background: rgba(8, 9, 12, 0.48);
+  }
+  .tha-cat-chip {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    background: rgba(8, 9, 12, 0.78);
+    color: #f3d27a;
+    border: 1px solid rgba(212, 175, 55, 0.45);
+    font-size: 0.72rem;
+    padding: 3px 9px;
+    border-radius: 999px;
+    backdrop-filter: blur(4px);
+    pointer-events: none;
+  }
+  .tha-see-all-btn {
+    position: absolute;
+    right: 18px;
+    bottom: 18px;
+    z-index: 5;
+    background: rgba(12, 14, 18, 0.88);
+    color: #f3d27a;
+    border: 1px solid rgba(212, 175, 55, 0.75);
+    border-radius: 999px;
+    padding: 8px 16px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    backdrop-filter: blur(6px);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    transition: all 0.2s ease;
+  }
+  .tha-see-all-btn:hover {
+    background: #d4af37;
+    color: #0b0c10;
+  }
+
+  /* Desktop >= 992px: ~58% primary left + 2x2 right, 460px height, 226px supporting tiles */
+  @media (min-width: 992px) {
+    .tha-gallery-mosaic.tha-count-5plus {
+      grid-template-columns: 58% 1fr;
+      height: 476px;
+    }
+    .tha-gallery-mosaic.tha-count-5plus .tha-primary-tile {
+      height: 460px;
+    }
+    .tha-supporting-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 226px 226px;
+      gap: 8px;
+      height: 460px;
+    }
+    .tha-gallery-mosaic.tha-count-4 {
+      grid-template-columns: 58% 1fr;
+      height: 476px;
+    }
+    .tha-gallery-mosaic.tha-count-4 .tha-primary-tile {
+      height: 460px;
+    }
+    .tha-gallery-mosaic.tha-count-4 .tha-supporting-grid {
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 226px 226px;
+    }
+    .tha-gallery-mosaic.tha-count-4 .tha-supporting-grid .tha-tile:first-child {
+      grid-column: span 2;
+    }
+    .tha-gallery-mosaic.tha-count-3 {
+      grid-template-columns: 60% 1fr;
+      height: 476px;
+    }
+    .tha-gallery-mosaic.tha-count-3 .tha-primary-tile {
+      height: 460px;
+    }
+    .tha-gallery-mosaic.tha-count-3 .tha-supporting-grid {
+      grid-template-columns: 1fr;
+      grid-template-rows: 226px 226px;
+    }
+    .tha-gallery-mosaic.tha-count-2 {
+      grid-template-columns: 1fr 1fr;
+      height: 436px;
+    }
+    .tha-gallery-mosaic.tha-count-2 .tha-primary-tile,
+    .tha-gallery-mosaic.tha-count-2 .tha-tile {
+      height: 420px;
+    }
+    .tha-gallery-mosaic.tha-count-1 {
+      grid-template-columns: 1fr;
+      height: 456px;
+    }
+    .tha-gallery-mosaic.tha-count-1 .tha-primary-tile {
+      height: 440px;
+    }
+  }
+
+  /* Tablet 768px - 991px */
+  @media (min-width: 768px) and (max-width: 991.98px) {
+    .tha-gallery-mosaic {
+      grid-template-columns: 1fr;
+    }
+    .tha-primary-tile {
+      height: 360px;
+    }
+    .tha-supporting-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+    .tha-supporting-grid .tha-tile {
+      height: 112px;
+    }
+    .tha-gallery-mosaic.tha-count-2 .tha-supporting-grid {
+      grid-template-columns: 1fr;
+    }
+    .tha-gallery-mosaic.tha-count-2 .tha-supporting-grid .tha-tile {
+      height: 220px;
+    }
+    .tha-gallery-mosaic.tha-count-3 .tha-supporting-grid {
+      grid-template-columns: repeat(2, 1fr);
+    }
+    .tha-gallery-mosaic.tha-count-4 .tha-supporting-grid {
+      grid-template-columns: repeat(3, 1fr);
+    }
+  }
+
+  /* Mobile < 768px: Swipeable primary viewport + compact thumbnail bar */
+  @media (max-width: 767.98px) {
+    .tha-desktop-mosaic-wrap {
+      display: none !important;
+    }
+    .tha-mobile-gallery-wrap {
+      display: block !important;
+    }
+  }
+  @media (min-width: 768px) {
+    .tha-mobile-gallery-wrap {
+      display: none !important;
+    }
+  }
+
+  .tha-mobile-viewport {
+    position: relative;
+    height: 300px;
+    background-color: #08090c;
+    overflow: hidden;
+    border-radius: 10px 10px 0 0;
+  }
+  .tha-mobile-viewport img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: opacity 0.2s ease;
+  }
+  .tha-mobile-thumbs {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 8px;
+    background-color: #0b0c10;
+    max-width: 100%;
+  }
+  .tha-mobile-thumb {
+    width: 68px;
+    height: 52px;
+    flex: 0 0 auto;
+    object-fit: cover;
+    border-radius: 6px;
+    cursor: pointer;
+    border: 2px solid transparent;
+    opacity: 0.7;
+    transition: all 0.2s ease;
+  }
+  .tha-mobile-thumb.active {
+    border-color: #d4af37;
+    opacity: 1;
+  }
+
+  /* Fullscreen Lightbox */
+  .tha-lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 1090;
+    background: rgba(6, 7, 10, 0.97);
+    backdrop-filter: blur(8px);
+    display: flex;
+    flex-direction: column;
+  }
+  .tha-lightbox-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px;
+    border-bottom: 1px solid rgba(212, 175, 55, 0.2);
+    gap: 12px;
+  }
+  .tha-lightbox-stage {
+    flex: 1 1 auto;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 56px;
+    overflow: hidden;
+  }
+  @media (max-width: 767.98px) {
+    .tha-lightbox-stage {
+      padding: 10px 14px;
+    }
+  }
+  .tha-lightbox-stage img {
+    max-width: 92vw;
+    max-height: 68vh;
+    object-fit: contain;
+    border-radius: 8px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+  }
+  .tha-lightbox-filmstrip {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 10px 20px 14px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    justify-content: safe center;
+  }
+  .tha-lightbox-thumb {
+    width: 76px;
+    height: 54px;
+    flex: 0 0 auto;
+    object-fit: cover;
+    border-radius: 6px;
+    cursor: pointer;
+    border: 2px solid transparent;
+    opacity: 0.6;
+    transition: all 0.2s ease;
+  }
+  .tha-lightbox-thumb.active {
+    border-color: #d4af37;
+    opacity: 1;
+  }
+  .tha-lightbox-grid {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 20px;
+  }
+  .tha-lightbox-grid-item {
+    cursor: pointer;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid rgba(212, 175, 55, 0.25);
+    background: #101218;
+    transition: transform 0.2s ease, border-color 0.2s ease;
+  }
+  .tha-lightbox-grid-item:hover {
+    transform: translateY(-2px);
+    border-color: #d4af37;
+  }
+  .tha-lightbox-grid-item img {
+    width: 100%;
+    height: 190px;
+    object-fit: cover;
+    display: block;
+  }
+</style>
 {% endblock %}
 
 {% block content %}
+{% set gallery_imgs = published_images if published_images is defined else apartment.published_images %}
+{% set img_count = gallery_imgs|length %}
+{% set fallback_img_url = url_for('static', filename='images/apartments/default.jpg') %}
+
 <section class="py-5">
   <div class="container">
     
@@ -22,6 +338,105 @@
         <span class="text-gold fw-bold display-6 font-serif">₦{{ "{:,.2f}".format(apartment.price_per_night) }}</span>
         <span class="small text-muted font-sans d-block">/ night (Exclusive of caution deposit)</span>
       </div>
+    </div>
+
+    <!-- Premium Responsive Photographic Gallery (Published Photos Only) -->
+    <div class="tha-gallery-shell shadow-lg mb-5" id="suitePhotoGallery">
+      {% if img_count > 0 %}
+        {% set mosaic_class = 'tha-count-5plus' if img_count >= 5 else ('tha-count-' ~ img_count) %}
+        <!-- Desktop & Tablet Mosaic View -->
+        <div class="tha-desktop-mosaic-wrap position-relative">
+          <div class="tha-gallery-mosaic {{ mosaic_class }}">
+            <!-- Primary Cover Photograph -->
+            <button type="button" class="tha-tile tha-primary-tile" data-open-lightbox="0" aria-label="View primary photograph">
+              <img src="{{ gallery_imgs[0].public_url }}"
+                   alt="{{ gallery_imgs[0].caption or apartment.display_title }}"
+                   onerror="this.onerror=null;this.src='{{ fallback_img_url }}';">
+              <span class="tha-cat-chip"><i class="fas fa-camera me-1"></i> {{ gallery_imgs[0].category_label }}</span>
+            </button>
+
+            {% if img_count == 2 %}
+              <button type="button" class="tha-tile" data-open-lightbox="1" aria-label="View photograph 2">
+                <img src="{{ gallery_imgs[1].public_url }}"
+                     alt="{{ gallery_imgs[1].caption or (apartment.display_title ~ ' photo 2') }}"
+                     loading="lazy"
+                     onerror="this.onerror=null;this.src='{{ fallback_img_url }}';">
+                <span class="tha-cat-chip">{{ gallery_imgs[1].category_label }}</span>
+              </button>
+            {% elif img_count >= 3 %}
+              <div class="tha-supporting-grid">
+                {% for img in gallery_imgs[1:5] %}
+                  {% set photo_idx = loop.index %}
+                  {% set is_last_tile = loop.last and img_count > 5 %}
+                  <button type="button" class="tha-tile" data-open-lightbox="{{ photo_idx }}" aria-label="View photograph {{ photo_idx + 1 }}">
+                    <img src="{{ img.public_url }}"
+                         alt="{{ img.caption or (apartment.display_title ~ ' photo ' ~ (photo_idx + 1)) }}"
+                         loading="lazy"
+                         onerror="this.onerror=null;this.src='{{ fallback_img_url }}';">
+                    {% if is_last_tile %}
+                      <span class="tha-tile-more-scrim">
+                        <span class="fs-4">+{{ img_count - 5 }} more</span>
+                        <span class="small text-gold">View all {{ img_count }} photos</span>
+                      </span>
+                    {% else %}
+                      <span class="tha-cat-chip">{{ img.category_label }}</span>
+                    {% endif %}
+                  </button>
+                {% endfor %}
+              </div>
+            {% endif %}
+          </div>
+
+          <button type="button" class="tha-see-all-btn" id="desktopSeeAllPhotosBtn" data-open-lightbox="0">
+            <i class="fas fa-th me-1"></i> See All Photos ({{ img_count }})
+          </button>
+        </div>
+
+        <!-- Mobile Swipeable Gallery View -->
+        <div class="tha-mobile-gallery-wrap">
+          <div class="tha-mobile-viewport" id="mobileGalleryViewport">
+            <img id="mobileGalleryImg"
+                 src="{{ gallery_imgs[0].public_url }}"
+                 alt="{{ gallery_imgs[0].caption or apartment.display_title }}"
+                 onerror="this.onerror=null;this.src='{{ fallback_img_url }}';">
+
+            {% if img_count > 1 %}
+              <button type="button" id="mobilePrevBtn" class="btn btn-dark btn-sm rounded-circle position-absolute top-50 start-0 translate-middle-y ms-2 border border-gold" style="width:36px;height:36px;" aria-label="Previous photograph">
+                <i class="fas fa-chevron-left text-gold"></i>
+              </button>
+              <button type="button" id="mobileNextBtn" class="btn btn-dark btn-sm rounded-circle position-absolute top-50 end-0 translate-middle-y me-2 border border-gold" style="width:36px;height:36px;" aria-label="Next photograph">
+                <i class="fas fa-chevron-right text-gold"></i>
+              </button>
+            {% endif %}
+
+            <span id="mobileGalleryCounter" class="badge bg-dark text-gold border border-gold font-monospace position-absolute bottom-0 start-0 m-2 px-2 py-1">1 / {{ img_count }}</span>
+            <button type="button" class="tha-see-all-btn" style="right:10px;bottom:10px;padding:6px 12px;font-size:0.78rem;" id="mobileSeeAllPhotosBtn" data-open-lightbox="0">
+              <i class="fas fa-expand me-1"></i> See All Photos ({{ img_count }})
+            </button>
+          </div>
+
+          {% if img_count > 1 %}
+            <div class="tha-mobile-thumbs" id="mobileThumbStrip">
+              {% for img in gallery_imgs %}
+                <img src="{{ img.public_url }}"
+                     alt="Thumbnail {{ loop.index }}"
+                     data-mobile-index="{{ loop.index0 }}"
+                     loading="lazy"
+                     class="tha-mobile-thumb {{ 'active' if loop.first else '' }}"
+                     onerror="this.onerror=null;this.src='{{ fallback_img_url }}';">
+              {% endfor %}
+            </div>
+          {% endif %}
+        </div>
+      {% else %}
+        <!-- Graceful Fallback When No Published Photographs Exist -->
+        <div class="tha-gallery-mosaic tha-count-1">
+          <div class="tha-tile tha-primary-tile" style="cursor: default;">
+            <img src="{{ fallback_img_url }}" alt="{{ apartment.display_title }}">
+            <span class="tha-cat-chip"><i class="fas fa-image me-1"></i> Suite Preview</span>
+          </div>
+        </div>
+      {% endif %}
     </div>
 
     <!-- Centered Customer Booking Card Section -->
@@ -157,85 +572,10 @@
         {% endif %}
       </div>
     </div>
-      </div>
-    </div>
 
-    <!-- Image Banner & FullCalendar Section -->
+    <!-- Suite Description, FullCalendar & Concierge Sidebar (Fixed Grid Alignment) -->
     <div class="row g-4">
-        <!-- Interactive Suite Image Gallery Component -->
-        {% set gallery_imgs = apartment.images %}
-        <div class="glass-card p-3 border-gold rounded-3 mb-4">
-          <div id="galleryMainViewport" class="position-relative rounded-3 overflow-hidden text-center d-flex align-items-center justify-content-center" style="height: 480px; max-height: 75vh; background-color: #08090c; background-image: radial-gradient(circle, rgba(200, 160, 80, 0.05) 0%, rgba(8, 9, 12, 1) 100%);">
-            <!-- Main Active Image (Proportional, Uncropped) -->
-            <img id="galleryMainImg" 
-                 src="{{ url_for('static', filename=apartment.cover_image) if not apartment.cover_image.startswith('http') else apartment.cover_image }}" 
-                 alt="{{ apartment.display_title }}" 
-                 style="width: 100%; height: 100%; object-fit: contain; cursor: pointer; transition: opacity 0.2s ease-in-out;" 
-                 title="Click image to view next photograph"
-                 loading="lazy">
-
-            {% if gallery_imgs and gallery_imgs|length > 0 %}
-            <!-- Fullscreen Zoom Button -->
-            <button type="button" id="galleryZoomBtn" class="btn btn-dark btn-sm rounded-circle position-absolute top-0 end-0 m-3 z-3 border border-gold" title="Full Screen View" aria-label="Zoom Photo">
-              <i class="fas fa-expand text-gold"></i>
-            </button>
-
-            {% if gallery_imgs|length > 1 %}
-            <!-- Left Navigation Arrow -->
-            <button type="button" id="galleryPrevBtn" class="btn btn-dark btn-sm rounded-circle position-absolute top-50 start-0 translate-middle-y ms-3 opacity-85 hover-opacity-100 z-3 border border-gold shadow" aria-label="Previous Image" style="width: 42px; height: 42px;">
-              <i class="fas fa-chevron-left text-gold fs-5"></i>
-            </button>
-
-            <!-- Right Navigation Arrow -->
-            <button type="button" id="galleryNextBtn" class="btn btn-dark btn-sm rounded-circle position-absolute top-50 end-0 translate-middle-y me-3 opacity-85 hover-opacity-100 z-3 border border-gold shadow" aria-label="Next Image" style="width: 42px; height: 42px;">
-              <i class="fas fa-chevron-right text-gold fs-5"></i>
-            </button>
-            {% endif %}
-
-            <!-- Dynamic Pagination Counter Overlay Bottom-Right -->
-            <div class="position-absolute bottom-0 end-0 m-3 z-3">
-              <span class="badge bg-dark text-gold border border-gold font-monospace px-3 py-2 fs-6 shadow-sm" id="galleryCounter">
-                1 / {{ gallery_imgs|length }}
-              </span>
-            </div>
-            {% endif %}
-          </div>
-
-          {% if gallery_imgs and gallery_imgs|length > 1 %}
-          <!-- Thumbnail Bar Below Main Image -->
-          <div class="d-flex gap-2 overflow-x-auto pt-3 pb-1 px-1 scrollbar-thin" id="galleryThumbnails" style="background-color: #0b0c10; border-radius: 0 0 8px 8px;">
-            {% for img in gallery_imgs %}
-              <img src="{{ url_for('static', filename=img.image_url) if not img.image_url.startswith('http') else img.image_url }}" 
-                   alt="Thumbnail {{ loop.index }}" 
-                   data-index="{{ loop.index0 }}"
-                   class="gallery-thumb rounded border cursor-pointer {{ 'border-gold border-2' if loop.first else 'border-secondary opacity-75' }}" 
-                   style="width: 84px; height: 62px; object-fit: cover; transition: all 0.2s ease; flex-shrink: 0;"
-                   title="View photo {{ loop.index }}">
-            {% endfor %}
-          </div>
-          {% endif %}
-        </div>
-
-        <!-- Fullscreen Lightbox Modal (Pure Vanilla JS) -->
-        <div id="galleryLightboxModal" class="d-none position-fixed top-0 start-0 w-100 h-100 bg-dark bg-opacity-95 d-flex align-items-center justify-content-center" style="z-index: 1080; backdrop-filter: blur(8px);">
-          <button type="button" id="lightboxCloseBtn" class="btn btn-dark btn-outline-gold rounded-circle position-absolute top-0 end-0 m-4 z-3" aria-label="Close Lightbox">
-            <i class="fas fa-times fs-4"></i>
-          </button>
-          
-          <button type="button" id="lightboxPrevBtn" class="btn btn-dark btn-outline-gold rounded-circle position-absolute top-50 start-0 translate-middle-y ms-4 z-3" aria-label="Previous Photo" style="width: 48px; height: 48px;">
-            <i class="fas fa-chevron-left fs-4"></i>
-          </button>
-          
-          <button type="button" id="lightboxNextBtn" class="btn btn-dark btn-outline-gold rounded-circle position-absolute top-50 end-0 translate-middle-y me-4 z-3" aria-label="Next Photo" style="width: 48px; height: 48px;">
-            <i class="fas fa-chevron-right fs-4"></i>
-          </button>
-
-          <div class="text-center p-3 w-100 h-100 d-flex flex-column align-items-center justify-content-center">
-            <img id="lightboxImg" src="" alt="Full Screen Suite View" style="max-width: 92vw; max-height: 85vh; object-fit: contain;" class="rounded shadow-lg">
-            <div id="lightboxCounter" class="badge bg-dark text-gold border border-gold font-monospace px-3 py-2 mt-3 fs-6"></div>
-          </div>
-        </div>
-
+      <div class="col-lg-8">
         <div class="glass-card p-4 border-gold">
           <h4 class="fw-bold text-white mb-3 font-serif">Suite Description</h4>
           <p class="text-light opacity-90 mb-4">{{ apartment.description }}</p>
@@ -288,9 +628,87 @@
 
   </div>
 </section>
+
+{% if img_count > 0 %}
+<!-- Fullscreen Lightbox Viewer (Pure Vanilla JS, Published Photos Only) -->
+<div id="galleryLightboxModal" class="tha-lightbox d-none" role="dialog" aria-modal="true" aria-label="Suite Photo Gallery">
+  <div class="tha-lightbox-header">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+      <h6 class="mb-0 text-white font-serif fw-bold">{{ apartment.display_title }}</h6>
+      <span id="lightboxCounter" class="badge bg-dark text-gold border border-gold font-monospace">1 / {{ img_count }}</span>
+      <span id="lightboxCategory" class="badge bg-gold text-dark font-monospace"></span>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      {% if img_count > 1 %}
+      <button type="button" id="lightboxGridToggleBtn" class="btn btn-sm btn-outline-gold" title="Toggle All Photos Grid">
+        <i class="fas fa-th me-1"></i> <span id="lightboxGridToggleLabel">All Photos</span>
+      </button>
+      {% endif %}
+      <button type="button" id="lightboxCloseBtn" class="btn btn-sm btn-outline-light rounded-circle" style="width:36px;height:36px;" aria-label="Close Lightbox">
+        <i class="fas fa-times"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- Single Photo Stage -->
+  <div class="tha-lightbox-stage" id="lightboxStage">
+    {% if img_count > 1 %}
+    <button type="button" id="lightboxPrevBtn" class="btn btn-dark btn-outline-gold rounded-circle position-absolute top-50 start-0 translate-middle-y ms-3 z-3" style="width:44px;height:44px;" aria-label="Previous photograph">
+      <i class="fas fa-chevron-left"></i>
+    </button>
+    <button type="button" id="lightboxNextBtn" class="btn btn-dark btn-outline-gold rounded-circle position-absolute top-50 end-0 translate-middle-y me-3 z-3" style="width:44px;height:44px;" aria-label="Next photograph">
+      <i class="fas fa-chevron-right"></i>
+    </button>
+    {% endif %}
+    <div class="text-center">
+      <img id="lightboxImg" src="" alt="{{ apartment.display_title }}" onerror="this.onerror=null;this.src='{{ fallback_img_url }}';">
+      <div id="lightboxCaption" class="small text-light opacity-75 mt-2"></div>
+    </div>
+  </div>
+
+  <!-- Optional All-Photos Grid View Inside Modal -->
+  <div id="lightboxGridView" class="tha-lightbox-grid d-none">
+    <div class="container">
+      <div class="row g-3">
+        {% for img in gallery_imgs %}
+        <div class="col-lg-3 col-md-4 col-sm-6">
+          <div class="tha-lightbox-grid-item" data-grid-index="{{ loop.index0 }}">
+            <img src="{{ img.public_url }}"
+                 alt="{{ img.caption or (apartment.display_title ~ ' photo ' ~ loop.index) }}"
+                 loading="lazy"
+                 onerror="this.onerror=null;this.src='{{ fallback_img_url }}';">
+            <div class="p-2 d-flex justify-content-between align-items-center small">
+              <span class="badge bg-dark text-gold border border-secondary">{{ img.category_label }}</span>
+              <span class="text-muted text-truncate ms-2">{{ img.caption or ('Photo ' ~ loop.index) }}</span>
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom Thumbnail Filmstrip -->
+  {% if img_count > 1 %}
+  <div class="tha-lightbox-filmstrip" id="lightboxFilmstrip">
+    {% for img in gallery_imgs %}
+      <img src="{{ img.public_url }}"
+           alt="Photo {{ loop.index }}"
+           data-lb-index="{{ loop.index0 }}"
+           loading="lazy"
+           class="tha-lightbox-thumb {{ 'active' if loop.first else '' }}"
+           onerror="this.onerror=null;this.src='{{ fallback_img_url }}';">
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}
+{% set gallery_imgs = published_images if published_images is defined else apartment.published_images %}
+{% set img_count = gallery_imgs|length %}
+{% set fallback_img_url = url_for('static', filename='images/apartments/default.jpg') %}
 <!-- FullCalendar 6 JS -->
 <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.8/index.global.min.js"></script>
 <script>
@@ -307,7 +725,7 @@
     }
 
     var calendarEl = document.getElementById('availabilityCalendar');
-    if(calendarEl && typeof FullCalendar !== 'undefined') {
+    if (calendarEl && typeof FullCalendar !== 'undefined') {
       var calendar = new FullCalendar.Calendar(calendarEl, {
         initialView: 'dayGridMonth',
         headerToolbar: {
@@ -324,143 +742,193 @@
       calendar.render();
     }
 
-    // Image Gallery Interactive Controls & Lightbox
-    {% if apartment.images and apartment.images|length > 0 %}
-    var galleryImages = [
-      {% for img in apartment.images %}
-        "{{ url_for('static', filename=img.image_url) if not img.image_url.startswith('http') else img.image_url }}"{% if not loop.last %},{% endif %}
+    // Published Room Gallery & Fullscreen Viewer (Vanilla JS)
+    {% if img_count > 0 %}
+    var fallbackUrl = {{ fallback_img_url|tojson }};
+    var galleryPhotos = [
+      {% for img in gallery_imgs %}
+      {
+        url: {{ img.public_url|tojson }},
+        category: {{ img.category_label|tojson }},
+        caption: {{ (img.caption or '')|tojson }}
+      }{% if not loop.last %},{% endif %}
       {% endfor %}
     ];
     var currentIndex = 0;
-    var totalImages = galleryImages.length;
+    var totalImages = galleryPhotos.length;
+    var lastFocusedEl = null;
 
-    var mainImg = document.getElementById('galleryMainImg');
-    var counterEl = document.getElementById('galleryCounter');
-    var prevBtn = document.getElementById('galleryPrevBtn');
-    var nextBtn = document.getElementById('galleryNextBtn');
-    var zoomBtn = document.getElementById('galleryZoomBtn');
-    var thumbs = document.querySelectorAll('.gallery-thumb');
+    var mobileImg = document.getElementById('mobileGalleryImg');
+    var mobileCounter = document.getElementById('mobileGalleryCounter');
+    var mobilePrevBtn = document.getElementById('mobilePrevBtn');
+    var mobileNextBtn = document.getElementById('mobileNextBtn');
+    var mobileViewport = document.getElementById('mobileGalleryViewport');
+    var mobileThumbs = document.querySelectorAll('.tha-mobile-thumb');
 
-    // Lightbox Elements
     var lightboxModal = document.getElementById('galleryLightboxModal');
+    var lightboxStage = document.getElementById('lightboxStage');
+    var lightboxGridView = document.getElementById('lightboxGridView');
+    var lightboxFilmstrip = document.getElementById('lightboxFilmstrip');
+    var lightboxGridToggleBtn = document.getElementById('lightboxGridToggleBtn');
+    var lightboxGridToggleLabel = document.getElementById('lightboxGridToggleLabel');
     var lightboxImg = document.getElementById('lightboxImg');
     var lightboxCounter = document.getElementById('lightboxCounter');
+    var lightboxCategory = document.getElementById('lightboxCategory');
+    var lightboxCaption = document.getElementById('lightboxCaption');
     var lightboxCloseBtn = document.getElementById('lightboxCloseBtn');
     var lightboxPrevBtn = document.getElementById('lightboxPrevBtn');
     var lightboxNextBtn = document.getElementById('lightboxNextBtn');
+    var lightboxThumbs = document.querySelectorAll('.tha-lightbox-thumb');
 
-    function updateGallery(index) {
+    function isLightboxOpen() {
+      return lightboxModal && !lightboxModal.classList.contains('d-none');
+    }
+
+    function setGridMode(showGrid) {
+      if (!lightboxStage || !lightboxGridView) return;
+      if (showGrid) {
+        lightboxStage.classList.add('d-none');
+        if (lightboxFilmstrip) lightboxFilmstrip.classList.add('d-none');
+        lightboxGridView.classList.remove('d-none');
+        if (lightboxGridToggleLabel) lightboxGridToggleLabel.textContent = 'Single View';
+      } else {
+        lightboxGridView.classList.add('d-none');
+        lightboxStage.classList.remove('d-none');
+        if (lightboxFilmstrip) lightboxFilmstrip.classList.remove('d-none');
+        if (lightboxGridToggleLabel) lightboxGridToggleLabel.textContent = 'All Photos';
+      }
+    }
+
+    function renderPhoto(index) {
       if (totalImages <= 0) return;
-      if (index < 0) index = totalImages - 1;
-      if (index >= totalImages) index = 0;
-      currentIndex = index;
+      currentIndex = ((index % totalImages) + totalImages) % totalImages;
+      var item = galleryPhotos[currentIndex];
 
-      if (mainImg) {
-        mainImg.style.opacity = '0.4';
-        setTimeout(function() {
-          mainImg.src = galleryImages[currentIndex];
-          mainImg.style.opacity = '1';
-        }, 80);
+      if (mobileImg) {
+        mobileImg.src = item.url;
+        mobileImg.alt = item.caption || item.category;
       }
-
-      if (counterEl) counterEl.textContent = (currentIndex + 1) + ' / ' + totalImages;
-
-      // Update Active Thumbnail
-      thumbs.forEach(function(thumb, idx) {
-        if (idx === currentIndex) {
-          thumb.classList.add('border-gold', 'border-2');
-          thumb.classList.remove('border-secondary', 'opacity-75');
-          if (typeof thumb.scrollIntoView === 'function') {
-            thumb.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-          }
-        } else {
-          thumb.classList.remove('border-gold', 'border-2');
-          thumb.classList.add('border-secondary', 'opacity-75');
+      if (mobileCounter) mobileCounter.textContent = (currentIndex + 1) + ' / ' + totalImages;
+      mobileThumbs.forEach(function(t, idx) {
+        t.classList.toggle('active', idx === currentIndex);
+        if (idx === currentIndex && typeof t.scrollIntoView === 'function') {
+          t.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
         }
       });
 
-      // Synchronize Lightbox if open
-      if (lightboxModal && !lightboxModal.classList.contains('d-none')) {
-        if (lightboxImg) lightboxImg.src = galleryImages[currentIndex];
-        if (lightboxCounter) lightboxCounter.textContent = (currentIndex + 1) + ' / ' + totalImages;
+      if (lightboxImg) {
+        lightboxImg.src = item.url;
+        lightboxImg.alt = item.caption || item.category;
       }
-
-      // Preload Next Image for Zero-Lag Transitions
-      if (totalImages > 1) {
-        var nextIdx = (currentIndex + 1) % totalImages;
-        var imgPreload = new Image();
-        imgPreload.src = galleryImages[nextIdx];
-      }
-    }
-
-    // 1. Click Main Image to Advance to Next Photo
-    if (mainImg) {
-      mainImg.addEventListener('click', function() {
-        if (totalImages > 1) {
-          updateGallery(currentIndex + 1);
-        } else {
-          openLightbox();
-        }
-      });
-    }
-
-    // 2. Navigation Arrow Buttons
-    if (prevBtn) prevBtn.addEventListener('click', function(e) { e.stopPropagation(); updateGallery(currentIndex - 1); });
-    if (nextBtn) nextBtn.addEventListener('click', function(e) { e.stopPropagation(); updateGallery(currentIndex + 1); });
-
-    // 3. Thumbnail Click Handler
-    thumbs.forEach(function(thumb) {
-      thumb.addEventListener('click', function() {
-        var idx = parseInt(this.getAttribute('data-index'), 10);
-        updateGallery(idx);
-      });
-    });
-
-    // 4. Keyboard Arrow Key Navigation
-    document.addEventListener('keydown', function(e) {
-      if (e.key === 'ArrowLeft') updateGallery(currentIndex - 1);
-      if (e.key === 'ArrowRight') updateGallery(currentIndex + 1);
-      if (e.key === 'Escape') closeLightbox();
-    });
-
-    // 5. Mobile Touch Swipe Support
-    var touchStartX = 0;
-    var touchEndX = 0;
-    var viewportEl = document.getElementById('galleryMainViewport');
-    if (viewportEl) {
-      viewportEl.addEventListener('touchstart', function(e) { touchStartX = e.changedTouches[0].screenX; }, {passive: true});
-      viewportEl.addEventListener('touchend', function(e) {
-        touchEndX = e.changedTouches[0].screenX;
-        if (touchStartX - touchEndX > 35) updateGallery(currentIndex + 1);
-        if (touchEndX - touchStartX > 35) updateGallery(currentIndex - 1);
-      }, {passive: true});
-    }
-
-    // 6. Lightbox Modal Controls
-    function openLightbox() {
-      if (!lightboxModal) return;
-      if (lightboxImg) lightboxImg.src = galleryImages[currentIndex];
       if (lightboxCounter) lightboxCounter.textContent = (currentIndex + 1) + ' / ' + totalImages;
+      if (lightboxCategory) lightboxCategory.textContent = item.category;
+      if (lightboxCaption) lightboxCaption.textContent = item.caption || '';
+
+      lightboxThumbs.forEach(function(t, idx) {
+        t.classList.toggle('active', idx === currentIndex);
+        if (idx === currentIndex && isLightboxOpen() && typeof t.scrollIntoView === 'function') {
+          t.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+        }
+      });
+
+      if (totalImages > 1) {
+        var preload = new Image();
+        preload.src = galleryPhotos[(currentIndex + 1) % totalImages].url;
+      }
+    }
+
+    function openLightbox(startIndex, showGrid) {
+      if (!lightboxModal) return;
+      lastFocusedEl = document.activeElement;
+      renderPhoto(typeof startIndex === 'number' ? startIndex : currentIndex);
+      setGridMode(Boolean(showGrid));
       lightboxModal.classList.remove('d-none');
       document.body.style.overflow = 'hidden';
+      if (lightboxCloseBtn) lightboxCloseBtn.focus();
     }
 
     function closeLightbox() {
       if (!lightboxModal) return;
       lightboxModal.classList.add('d-none');
       document.body.style.overflow = '';
+      if (lastFocusedEl && typeof lastFocusedEl.focus === 'function') {
+        lastFocusedEl.focus();
+      }
     }
 
-    if (zoomBtn) zoomBtn.addEventListener('click', function(e) { e.stopPropagation(); openLightbox(); });
+    document.querySelectorAll('[data-open-lightbox]').forEach(function(el) {
+      el.addEventListener('click', function() {
+        var idx = parseInt(this.getAttribute('data-open-lightbox'), 10) || 0;
+        openLightbox(idx, false);
+      });
+    });
+
+    document.querySelectorAll('[data-grid-index]').forEach(function(el) {
+      el.addEventListener('click', function() {
+        var idx = parseInt(this.getAttribute('data-grid-index'), 10) || 0;
+        renderPhoto(idx);
+        setGridMode(false);
+      });
+    });
+
+    if (mobilePrevBtn) mobilePrevBtn.addEventListener('click', function(e) { e.stopPropagation(); renderPhoto(currentIndex - 1); });
+    if (mobileNextBtn) mobileNextBtn.addEventListener('click', function(e) { e.stopPropagation(); renderPhoto(currentIndex + 1); });
+    if (mobileImg) mobileImg.addEventListener('click', function() { openLightbox(currentIndex, false); });
+
+    mobileThumbs.forEach(function(thumb) {
+      thumb.addEventListener('click', function() {
+        renderPhoto(parseInt(this.getAttribute('data-mobile-index'), 10) || 0);
+      });
+    });
+
+    lightboxThumbs.forEach(function(thumb) {
+      thumb.addEventListener('click', function() {
+        renderPhoto(parseInt(this.getAttribute('data-lb-index'), 10) || 0);
+        setGridMode(false);
+      });
+    });
+
     if (lightboxCloseBtn) lightboxCloseBtn.addEventListener('click', closeLightbox);
-    if (lightboxPrevBtn) lightboxPrevBtn.addEventListener('click', function() { updateGallery(currentIndex - 1); });
-    if (lightboxNextBtn) lightboxNextBtn.addEventListener('click', function() { updateGallery(currentIndex + 1); });
-    
-    if (lightboxModal) {
-      lightboxModal.addEventListener('click', function(e) {
-        if (e.target === lightboxModal) closeLightbox();
+    if (lightboxPrevBtn) lightboxPrevBtn.addEventListener('click', function() { renderPhoto(currentIndex - 1); });
+    if (lightboxNextBtn) lightboxNextBtn.addEventListener('click', function() { renderPhoto(currentIndex + 1); });
+    if (lightboxGridToggleBtn) {
+      lightboxGridToggleBtn.addEventListener('click', function() {
+        var currentlyGrid = lightboxGridView && !lightboxGridView.classList.contains('d-none');
+        setGridMode(!currentlyGrid);
       });
     }
+    if (lightboxStage) {
+      lightboxStage.addEventListener('click', function(e) {
+        if (e.target === lightboxStage) closeLightbox();
+      });
+    }
+
+    // Touch swipe support on BOTH mobile inline viewport and fullscreen lightbox
+    function attachSwipe(el) {
+      if (!el || totalImages <= 1) return;
+      var startX = 0;
+      el.addEventListener('touchstart', function(e) {
+        if (e.changedTouches && e.changedTouches.length) startX = e.changedTouches[0].screenX;
+      }, { passive: true });
+      el.addEventListener('touchend', function(e) {
+        if (!e.changedTouches || !e.changedTouches.length) return;
+        var diff = startX - e.changedTouches[0].screenX;
+        if (diff > 35) renderPhoto(currentIndex + 1);
+        else if (diff < -35) renderPhoto(currentIndex - 1);
+      }, { passive: true });
+    }
+    attachSwipe(mobileViewport);
+    attachSwipe(lightboxStage);
+
+    // Scoped keyboard navigation: ONLY active while lightbox is open and never hijacks form inputs
+    document.addEventListener('keydown', function(e) {
+      if (!isLightboxOpen()) return;
+      var tag = (document.activeElement && document.activeElement.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); renderPhoto(currentIndex - 1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); renderPhoto(currentIndex + 1); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeLightbox(); }
+    });
     {% endif %}
   });
 </script>

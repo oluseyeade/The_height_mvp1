@@ -305,7 +305,13 @@ class Apartment(db.Model):
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     # Relationships
-    images = db.relationship('ApartmentImage', backref='apartment', lazy=True, cascade='all, delete-orphan')
+    images = db.relationship(
+        'ApartmentImage',
+        backref='apartment',
+        lazy=True,
+        cascade='all, delete-orphan',
+        order_by='(ApartmentImage.is_cover.desc(), ApartmentImage.sort_order.asc(), ApartmentImage.image_id.asc())'
+    )
     amenities = db.relationship('ApartmentAmenity', backref='apartment', lazy=True, cascade='all, delete-orphan')
     facilities = db.relationship('ApartmentFacility', backref='apartment', lazy=True, cascade='all, delete-orphan')
     bookings = db.relationship('Booking', backref='apartment', lazy=True)
@@ -313,13 +319,39 @@ class Apartment(db.Model):
     reviews = db.relationship('Review', backref='apartment', lazy=True)
 
     @property
+    def is_publicly_visible(self):
+        return (self.status or '').strip().lower() == 'available'
+
+    @property
+    def published_images(self):
+        return [img for img in self.images if bool(img.is_published)]
+
+    @property
+    def published_cover_image_obj(self):
+        pub = self.published_images
+        if not pub:
+            return None
+        cover = next((img for img in pub if img.is_cover), None)
+        return cover or pub[0]
+
+    @property
     def cover_image(self):
-        cover = next((img for img in self.images if img.is_cover), None)
-        if cover:
-            return cover.image_url
-        elif self.images:
-            return self.images[0].image_url
-        return 'images/apartments/default.jpg'
+        if not self.is_publicly_visible:
+            return 'images/apartments/default.jpg'
+        cover = self.published_cover_image_obj
+        if not cover:
+            return 'images/apartments/default.jpg'
+        raw = (cover.image_url or '').strip()
+        if not raw:
+            return 'images/apartments/default.jpg'
+        if raw.startswith(('http://', 'https://')):
+            return raw
+        if cover.is_private_storage:
+            from flask import has_request_context, url_for
+            if has_request_context():
+                return url_for('apartments.serve_image', image_id=cover.image_id, v=cover.version_token, _external=True)
+            return cover.public_url
+        return raw
 
     @property
     def display_title(self):
@@ -330,6 +362,18 @@ class Apartment(db.Model):
 
 class ApartmentImage(db.Model):
     __tablename__ = 'apartment_images'
+    __table_args__ = (
+        db.Index('ix_apartment_images_apt_pub_order', 'apartment_id', 'is_published', 'sort_order'),
+    )
+
+    ALLOWED_CATEGORIES = ('bedroom', 'kitchen', 'bathroom', 'sitting_room', 'other')
+    CATEGORY_LABELS = {
+        'bedroom': 'Bedroom',
+        'kitchen': 'Kitchen',
+        'bathroom': 'Bathroom',
+        'sitting_room': 'Sitting Room',
+        'other': 'Other',
+    }
 
     image_id = db.Column(db.Integer, primary_key=True)
     apartment_id = db.Column(db.Integer, db.ForeignKey('apartments.apartment_id'), nullable=False)
@@ -337,8 +381,48 @@ class ApartmentImage(db.Model):
     image_url = db.Column(db.String(255), nullable=False)
     is_cover = db.Column(db.Boolean, default=False)
     caption = db.Column(db.String(150), nullable=True)
+    category = db.Column(db.String(30), nullable=False, default='other')
+    is_published = db.Column(db.Boolean, nullable=False, default=True)
     sort_order = db.Column(db.Integer, default=0)
     upload_date = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=True)
+
+    @property
+    def category_label(self):
+        return self.CATEGORY_LABELS.get((self.category or 'other').strip().lower(), 'Other')
+
+    @property
+    def is_private_storage(self):
+        return (self.image_url or '').strip().startswith('private/')
+
+    @property
+    def version_token(self):
+        import hashlib
+        ts = self.updated_at or self.upload_date
+        ts_str = ts.isoformat() if ts else '0'
+        raw = f"{self.image_id}:{self.image_url or ''}:{ts_str}:{int(bool(self.is_published))}"
+        return hashlib.sha256(raw.encode('utf-8')).hexdigest()[:12]
+
+    @property
+    def public_url(self):
+        from flask import has_request_context, url_for
+        raw = (self.image_url or '').strip()
+        if raw.startswith(('http://', 'https://')):
+            return raw
+        if self.is_private_storage:
+            if has_request_context():
+                return url_for('apartments.serve_image', image_id=self.image_id, v=self.version_token)
+            return f"/apartments/images/{self.image_id}?v={self.version_token}"
+        if has_request_context():
+            return url_for('static', filename=raw, v=self.version_token)
+        return f"/static/{raw}?v={self.version_token}"
+
+    @property
+    def admin_preview_url(self):
+        from flask import has_request_context, url_for
+        if has_request_context():
+            return url_for('admin_panel.preview_apartment_image', image_id=self.image_id, v=self.version_token)
+        return f"/admin/apartments/images/{self.image_id}/preview?v={self.version_token}"
 
 class Amenity(db.Model):
     __tablename__ = 'amenities'
@@ -738,12 +822,48 @@ class SuperadminOTP(db.Model):
 
     otp_id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.user_id'), nullable=False, index=True)
+    session_nonce = db.Column(db.String(64), nullable=True)
     otp_hash = db.Column(db.String(255), nullable=False)
+    ip_address = db.Column(db.String(45), nullable=True)
     expires_at = db.Column(db.DateTime, nullable=False)
     attempts = db.Column(db.Integer, default=0, nullable=False)
     used = db.Column(db.Boolean, default=False, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     used_at = db.Column(db.DateTime, nullable=True)
+
+    user = db.relationship('User', foreign_keys=[user_id], lazy=True)
+
+
+class SuperadminTOTPCredential(db.Model):
+    __tablename__ = 'superadmin_totp_credentials'
+
+    credential_id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.user_id'), nullable=False, unique=True, index=True)
+    encrypted_secret = db.Column(db.Text, nullable=True)
+    pending_encrypted_secret = db.Column(db.Text, nullable=True)
+    pending_secret_created_at = db.Column(db.DateTime, nullable=True)
+    is_enrolled = db.Column(db.Boolean, default=False, nullable=False)
+    enrolled_at = db.Column(db.DateTime, nullable=True)
+    last_accepted_counter = db.Column(db.BigInteger, nullable=True)
+    failed_attempts = db.Column(db.Integer, default=0, nullable=False)
+    locked_until = db.Column(db.DateTime, nullable=True)
+    mfa_challenge_hash = db.Column(db.String(64), nullable=True)
+    mfa_challenge_expires_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    user = db.relationship('User', foreign_keys=[user_id], lazy=True)
+
+
+class SuperadminRecoveryCode(db.Model):
+    __tablename__ = 'superadmin_recovery_codes'
+
+    code_id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.user_id'), nullable=False, index=True)
+    code_hash = db.Column(db.String(255), nullable=False)
+    used = db.Column(db.Boolean, default=False, nullable=False)
+    used_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
 
     user = db.relationship('User', foreign_keys=[user_id], lazy=True)
 

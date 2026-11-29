@@ -2,203 +2,831 @@
 
 {% block title %}Manage Apartment Image Gallery | Operations Desk{% endblock %}
 
+{% block extra_css %}
+<style>
+  .tha-admin-photo-card {
+    transition: transform 0.15s ease, border-color 0.2s ease, opacity 0.2s ease;
+    cursor: grab;
+  }
+  .tha-admin-photo-card.dragging {
+    opacity: 0.45;
+    transform: scale(0.98);
+    cursor: grabbing;
+  }
+  .tha-admin-photo-card.drag-over {
+    border-color: #d4af37 !important;
+    box-shadow: 0 0 0 2px rgba(212, 175, 55, 0.55);
+  }
+  .tha-upload-dropzone {
+    border: 2px dashed rgba(212, 175, 55, 0.45);
+    border-radius: 10px;
+    background: rgba(8, 9, 12, 0.65);
+    transition: border-color 0.2s ease, background 0.2s ease;
+  }
+  .tha-upload-dropzone.drag-active {
+    border-color: #d4af37;
+    background: rgba(212, 175, 55, 0.08);
+  }
+</style>
+{% endblock %}
+
 {% block content %}
+{% set active_apt = selected_apartment %}
+{% set active_readiness = readiness_map.get(active_apt.apartment_id) if active_apt and readiness_map else None %}
+{% set fallback_img = url_for('static', filename='images/apartments/default.jpg') %}
+
 <section class="py-5 bg-dark text-light">
   <div class="container py-3">
-    
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4">
+
+    <!-- Header Bar -->
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
       <div>
         <span class="badge bg-gold text-dark font-monospace text-uppercase px-3 py-1 mb-2">ADMINISTRATION</span>
-        <h2 class="fw-bold text-white font-serif mb-0"><i class="fas fa-images text-gold me-2"></i> Apartment Image Gallery Management</h2>
-        <p class="small text-muted mb-0">Upload, view, and manage high-resolution gallery images for each apartment suite.</p>
+        <h2 class="fw-bold text-white font-serif mb-0"><i class="fas fa-images text-gold me-2"></i> Room Gallery &amp; Image Management</h2>
+        <p class="small text-muted mb-0">Upload, preview, categorise, reorder, replace, publish, and audit photographs independently for every room.</p>
       </div>
-      <div>
-        <a href="{{ url_for('admin_panel.dashboard') }}" class="btn btn-outline-gold btn-sm me-2">
+      <div class="d-flex gap-2">
+        {% if active_apt %}
+          <a href="{{ url_for('apartments.detail', apartment_id=active_apt.apartment_id) }}" target="_blank" class="btn btn-outline-light btn-sm">
+            <i class="fas fa-external-link-alt me-1"></i> View Live Room
+          </a>
+        {% endif %}
+        <a href="{{ url_for('admin_panel.dashboard') }}" class="btn btn-outline-gold btn-sm">
           <i class="fas fa-arrow-left me-1"></i> Dashboard
         </a>
       </div>
     </div>
 
-    <!-- Upload Card Form -->
-    <div class="glass-card p-4 border-gold mb-5">
-      <h5 class="fw-bold text-gold mb-3"><i class="fas fa-cloud-upload-alt me-2"></i> Upload New Suite Images</h5>
-      
-      <div id="galleryAlert" class="d-none alert" role="alert"></div>
-
-      <div id="uploadProgressContainer" class="progress bg-dark border border-secondary mb-3 d-none" style="height: 20px;">
-        <div id="uploadProgressBar" class="progress-bar bg-gold text-dark fw-bold" role="progressbar" style="width: 0%;">0%</div>
+    <!-- Room Selector & Readiness Strip -->
+    <div class="glass-card p-3 border-gold mb-4">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-2">
+        <label for="roomSelector" class="small text-gold fw-bold text-uppercase mb-0">
+          <i class="fas fa-door-open me-1"></i> Select Room to Manage Independently
+        </label>
+        <div class="d-flex align-items-center gap-2 flex-grow-1 flex-md-grow-0" style="min-width: 280px;">
+          <select id="roomSelector" class="form-select form-select-sm bg-dark text-white border-gold" onchange="if (this.value) window.location.href=this.value;">
+            {% for apt in apartments %}
+              {% set r = readiness_map.get(apt.apartment_id) %}
+              <option value="{{ url_for('admin_panel.manage_gallery', apartment_id=apt.apartment_id) }}"
+                      {% if active_apt and apt.apartment_id == active_apt.apartment_id %}selected{% endif %}>
+                #{{ apt.apartment_id }} — {{ apt.display_title }} [{{ apt.status|upper }} · {{ r.published_count if r else 0 }}/5 Published]
+              </option>
+            {% endfor %}
+          </select>
+        </div>
       </div>
 
-      <form id="galleryUploadForm" action="{{ url_for('admin_panel.manage_gallery') }}" method="POST" enctype="multipart/form-data">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-
-        <div class="row g-3 align-items-end">
-          <div class="col-md-5">
-            <label class="form-label small text-gold fw-bold">Target Apartment Suite *</label>
-            <select name="apartment_id" class="form-select bg-dark text-white border-secondary" required>
-              <option value="" disabled selected>-- Select Apartment Suite --</option>
-              {% for apt in apartments %}
-                <option value="{{ apt.apartment_id }}">{{ apt.display_title }} (Category: {{ apt.category.name if apt.category else 'General' }})</option>
-              {% endfor %}
-            </select>
-          </div>
-
-          <div class="col-md-5">
-            <label class="form-label small text-gold fw-bold">Select Image Files (Multiple allowed) *</label>
-            <input type="file" name="images" class="form-control bg-dark text-white border-secondary" multiple accept="image/png, image/jpeg, image/webp" required>
-            <span class="form-text small text-muted">Allowed formats: JPEG, PNG, WEBP. Max size: 16 MB.</span>
-          </div>
-
-          <div class="col-md-2">
-            <button type="submit" class="btn btn-gold w-100 fw-bold">
-              <i class="fas fa-upload me-1"></i> Upload
-            </button>
-          </div>
-        </div>
-      </form>
+      <div class="d-flex flex-wrap gap-2">
+        {% for apt in apartments %}
+          {% set r = readiness_map.get(apt.apartment_id) %}
+          {% set is_curr = active_apt and apt.apartment_id == active_apt.apartment_id %}
+          <a href="{{ url_for('admin_panel.manage_gallery', apartment_id=apt.apartment_id) }}"
+             class="btn btn-sm {{ 'btn-gold text-dark fw-bold' if is_curr else 'btn-outline-secondary text-light' }}">
+            {{ apt.display_title }}
+            <span class="badge ms-1 {{ 'bg-success' if (r and r.meets_minimum) else ('bg-danger' if (r and r.is_non_compliant_published) else 'bg-warning text-dark') }}">
+              {{ r.published_count if r else 0 }}/5
+            </span>
+          </a>
+        {% endfor %}
+      </div>
     </div>
 
-    <!-- Existing Gallery Images by Apartment -->
-    <h4 class="fw-bold text-white font-serif mb-4"><i class="fas fa-photo-video text-gold me-2"></i> Current Apartment Suite Galleries</h4>
-
-    {% for apt in apartments %}
-      <div class="glass-card p-4 border-secondary mb-4">
-        <div class="d-flex justify-content-between align-items-center mb-3 border-bottom border-secondary pb-2">
+    {% if active_apt and active_readiness %}
+      <!-- Publication Readiness & Category Advisory Banner -->
+      <div class="glass-card p-4 mb-4 {{ 'border-danger' if active_readiness.is_non_compliant_published else ('border-success' if active_readiness.meets_minimum else 'border-warning') }}">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
           <div>
-            <h5 class="fw-bold text-white mb-0">{{ apt.display_title }}</h5>
-            <span class="small text-gold">{{ apt.category.name if apt.category else 'Category' }} · {{ apt.images|length }} Image(s) stored</span>
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+              <h4 class="fw-bold text-white font-serif mb-0">{{ active_apt.display_title }}</h4>
+              <span class="badge {{ 'bg-success' if active_apt.status == 'available' else 'bg-secondary' }} text-uppercase font-monospace">
+                Status: {{ active_apt.status }}
+              </span>
+              {% if active_readiness.meets_minimum %}
+                <span class="badge bg-success"><i class="fas fa-check-circle me-1"></i> Publication Ready ({{ active_readiness.published_count }} Published)</span>
+              {% elif active_readiness.is_non_compliant_published %}
+                <span class="badge bg-danger"><i class="fas fa-exclamation-triangle me-1"></i> NON-COMPLIANT PUBLISHED ROOM ({{ active_readiness.published_count }}/5 Published)</span>
+              {% else %}
+                <span class="badge bg-warning text-dark"><i class="fas fa-clock me-1"></i> Incomplete Gallery ({{ active_readiness.published_count }}/5 Published · {{ active_readiness.shortfall }} more needed)</span>
+              {% endif %}
+            </div>
+
+            <div class="small text-muted">
+              Category: <strong class="text-light">{{ active_apt.category.name if active_apt.category else 'General' }}</strong> ·
+              Total Stored: <strong class="text-white">{{ active_readiness.total_count }}</strong> ·
+              Published: <strong class="text-success">{{ active_readiness.published_count }}</strong> ·
+              Unpublished Drafts: <strong class="text-warning">{{ active_readiness.unpublished_count }}</strong>
+            </div>
+
+            {% if active_readiness.is_non_compliant_published %}
+              <div class="alert alert-danger py-2 px-3 small mt-2 mb-0">
+                <i class="fas fa-shield-alt me-1"></i>
+                <strong>Compliance Warning:</strong> This published room currently has fewer than 5 published photographs. Upload and publish {{ active_readiness.shortfall }} additional photograph(s) to restore compliance.
+              </div>
+            {% endif %}
+
+            {% if active_readiness.missing_category_labels %}
+              <div class="small text-warning mt-2">
+                <i class="fas fa-info-circle me-1"></i>
+                <strong>Advisory — Missing Category Coverage:</strong>
+                {{ active_readiness.missing_category_labels|join(', ') }}
+                <span class="text-muted">(Advisory only — rooms without a specific facility are not blocked from publishing.)</span>
+              </div>
+            {% endif %}
           </div>
+
+          {% if current_user.is_superadmin %}
+            <div class="d-flex gap-2">
+              {% if active_apt.status != 'available' %}
+                <form action="{{ url_for('superadmin_panel.update_apartment_availability', apartment_id=active_apt.apartment_id) }}" method="POST" class="d-inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="status" value="available">
+                  <button type="submit" class="btn btn-sm btn-success fw-bold" {% if not active_readiness.meets_minimum %}title="Requires at least 5 published photos"{% endif %}>
+                    <i class="fas fa-globe me-1"></i> Publish Room
+                  </button>
+                </form>
+              {% else %}
+                <form action="{{ url_for('superadmin_panel.update_apartment_availability', apartment_id=active_apt.apartment_id) }}" method="POST" class="d-inline" onsubmit="return confirm('Unpublish this room to draft status?');">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="status" value="draft">
+                  <button type="submit" class="btn btn-sm btn-outline-warning">
+                    <i class="fas fa-eye-slash me-1"></i> Unpublish Room
+                  </button>
+                </form>
+              {% endif %}
+            </div>
+          {% endif %}
+        </div>
+      </div>
+
+      <!-- Upload Card Form (Single & Multiple with Client-Side Pre-Upload Preview) -->
+      <div class="glass-card p-4 border-gold mb-5">
+        <h5 class="fw-bold text-gold mb-2"><i class="fas fa-cloud-upload-alt me-2"></i> Upload Photographs for {{ active_apt.display_title }}</h5>
+        <p class="small text-muted mb-3">
+          Select one or multiple JPG, JPEG, PNG, or WEBP files (max 8 MB per photograph, up to 10 photographs / 48 MB total per upload).
+          Preview each image, assign its room category and optional caption, and choose whether to save as an <strong>Unpublished Draft</strong> (private preview) or <strong>Publish Immediately</strong>.
+        </p>
+
+        <div id="galleryAlert" class="d-none alert" role="alert"></div>
+
+        <div id="uploadProgressContainer" class="progress bg-dark border border-secondary mb-3 d-none" style="height: 20px;">
+          <div id="uploadProgressBar" class="progress-bar bg-gold text-dark fw-bold" role="progressbar" style="width: 0%;">0%</div>
         </div>
 
-        {% if apt.images %}
-          <div class="row g-3">
-            {% for img in apt.images %}
-              <div class="col-lg-3 col-md-4 col-sm-6">
-                <div class="card bg-dark border-secondary h-100 text-light overflow-hidden position-relative">
-                  <img src="{{ url_for('static', filename=img.image_url) if not img.image_url.startswith('http') else img.image_url }}" class="card-img-top" style="height: 175px; object-fit: contain; background-color: #08090c;" alt="Gallery Image">
-                  
-                  {% if img.is_cover %}
-                    <span class="badge bg-gold text-dark position-absolute top-0 start-0 m-2 fw-bold"><i class="fas fa-star me-1"></i> Cover</span>
-                  {% endif %}
+        <form id="galleryUploadForm" action="{{ url_for('admin_panel.manage_gallery') }}" method="POST" enctype="multipart/form-data">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="apartment_id" value="{{ active_apt.apartment_id }}">
 
-                  <div class="card-body p-2 d-flex justify-content-between align-items-center">
-                    {% if not img.is_cover %}
-                      <form action="{{ url_for('admin_panel.set_cover_image', image_id=img.image_id) }}" method="POST" class="d-inline">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <button type="submit" class="btn btn-outline-warning btn-sm py-0 px-2 small">
-                          <i class="fas fa-star me-1"></i> Set Cover
-                        </button>
-                      </form>
-                    {% else %}
-                      <span class="small text-gold fw-bold">Primary</span>
-                    {% endif %}
+          <div id="uploadDropzone" class="tha-upload-dropzone p-4 text-center mb-3">
+            <i class="fas fa-images text-gold fs-2 mb-2 d-block"></i>
+            <label for="galleryFileInput" class="form-label text-white fw-bold d-block mb-2">
+              Drop photographs here or click to select one or multiple files
+            </label>
+            <input type="file" id="galleryFileInput" name="images" class="form-control bg-dark text-white border-secondary mx-auto" style="max-width: 460px;" multiple accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" required>
+            <div class="row g-2 justify-content-center mt-3" style="max-width: 680px; margin: 0 auto;">
+              <div class="col-md-6">
+                <label class="form-label small text-gold mb-1">Default Category for Selected Files</label>
+                <select name="category" id="defaultCategorySelect" class="form-select form-select-sm bg-dark text-white border-secondary">
+                  {% for cat_key, cat_label in category_labels.items() %}
+                    <option value="{{ cat_key }}" {% if cat_key == 'other' %}selected{% endif %}>{{ cat_label }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small text-gold mb-1">Default Publication State</label>
+                <select name="is_published" id="defaultPublishSelect" class="form-select form-select-sm bg-dark text-white border-secondary">
+                  <option value="0" selected>Unpublished Draft (Preview Before Publishing)</option>
+                  <option value="1">Publish Immediately</option>
+                </select>
+              </div>
+            </div>
+          </div>
 
-                    <form action="{{ url_for('admin_panel.delete_image', image_id=img.image_id) }}" method="POST" class="d-inline" onsubmit="return confirm('Are you sure you want to delete this image?');">
+          <!-- Pre-Upload Preview Grid -->
+          <div id="preUploadPreviewGrid" class="row g-3 mb-3 d-none"></div>
+
+          <div class="d-flex justify-content-end gap-2">
+            <button type="button" id="clearSelectionBtn" class="btn btn-outline-secondary btn-sm d-none">
+              <i class="fas fa-times me-1"></i> Clear Selection
+            </button>
+            <button type="submit" id="uploadSubmitBtn" class="btn btn-gold fw-bold px-4">
+              <i class="fas fa-upload me-1"></i> Upload Photograph(s)
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Existing Photographs for Selected Room (Drag-and-Drop Reorder + Full Controls) -->
+      <div class="glass-card p-4 border-secondary mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 pb-2 border-bottom border-secondary gap-2">
+          <div>
+            <h4 class="fw-bold text-white font-serif mb-0"><i class="fas fa-photo-video text-gold me-2"></i> Photographs — {{ active_apt.display_title }}</h4>
+            <p class="small text-muted mb-0">Drag and drop cards (or use Move Up / Move Down) to change display order. Only <strong>Published</strong> photographs appear to customers.</p>
+          </div>
+          <div id="reorderStatusBadge" class="small text-gold font-monospace"></div>
+        </div>
+
+        {% if active_apt.images %}
+          <div class="row g-3" id="sortablePhotoGrid" data-apartment-id="{{ active_apt.apartment_id }}" data-reorder-url="{{ url_for('admin_panel.reorder_images', apartment_id=active_apt.apartment_id) }}">
+            {% for img in active_apt.images %}
+              {% set would_drop_below_min = (active_apt.status == 'available' and img.is_published and (active_readiness.published_count - 1) < active_readiness.min_required) %}
+              <div class="col-xl-4 col-md-6 tha-photo-col" data-image-id="{{ img.image_id }}">
+                <div class="card bg-dark border {{ 'border-gold' if img.is_cover else ('border-warning' if not img.is_published else 'border-secondary') }} h-100 text-light tha-admin-photo-card" draggable="true" data-image-id="{{ img.image_id }}">
+                  <div class="position-relative" style="height: 200px; background: #08090c;">
+                    <img src="{{ img.admin_preview_url }}"
+                         class="w-100 h-100"
+                         style="object-fit: cover; cursor: pointer;"
+                         alt="{{ img.caption or img.category_label }}"
+                         data-admin-preview-src="{{ img.admin_preview_url }}"
+                         data-admin-preview-title="{{ active_apt.display_title }} — {{ img.category_label }} ({{ 'Published' if img.is_published else 'Unpublished Draft' }})"
+                         data-admin-preview-caption="{{ img.caption or '' }}"
+                         onerror="this.onerror=null;this.src='{{ fallback_img }}';">
+
+                    <div class="position-absolute top-0 start-0 m-2 d-flex flex-wrap gap-1">
+                      {% if img.is_cover %}
+                        <span class="badge bg-gold text-dark fw-bold"><i class="fas fa-star me-1"></i> Cover</span>
+                      {% endif %}
+                      {% if img.is_published %}
+                        <span class="badge bg-success"><i class="fas fa-globe me-1"></i> Published</span>
+                      {% else %}
+                        <span class="badge bg-warning text-dark"><i class="fas fa-lock me-1"></i> Unpublished Draft</span>
+                      {% endif %}
+                    </div>
+
+                    <div class="position-absolute top-0 end-0 m-2 d-flex gap-1">
+                      <span class="badge bg-dark border border-secondary font-monospace">#{{ loop.index }}</span>
+                      <button type="button" class="btn btn-dark btn-sm py-0 px-2 border-gold"
+                              title="Preview Full Size"
+                              data-admin-preview-src="{{ img.admin_preview_url }}"
+                              data-admin-preview-title="{{ active_apt.display_title }} — {{ img.category_label }}"
+                              data-admin-preview-caption="{{ img.caption or '' }}">
+                        <i class="fas fa-expand text-gold"></i>
+                      </button>
+                    </div>
+
+                    <span class="badge bg-dark bg-opacity-75 text-gold border border-secondary position-absolute bottom-0 start-0 m-2">
+                      {{ img.category_label }}
+                    </span>
+                  </div>
+
+                  <div class="card-body p-3 d-flex flex-column gap-2">
+                    <!-- Inline Category & Caption Update Form -->
+                    <form action="{{ url_for('admin_panel.update_image', image_id=img.image_id) }}" method="POST" class="d-flex flex-column gap-2">
                       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                      <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2 small">
-                        <i class="fas fa-trash me-1"></i> Delete
+                      <input type="hidden" name="apartment_id" value="{{ active_apt.apartment_id }}">
+                      <div class="row g-2">
+                        <div class="col-5">
+                          <label class="form-label small text-muted mb-0">Category</label>
+                          <select name="category" class="form-select form-select-sm bg-dark text-white border-secondary">
+                            {% for cat_key, cat_label in category_labels.items() %}
+                              <option value="{{ cat_key }}" {% if (img.category or 'other') == cat_key %}selected{% endif %}>{{ cat_label }}</option>
+                            {% endfor %}
+                          </select>
+                        </div>
+                        <div class="col-7">
+                          <label class="form-label small text-muted mb-0">Caption</label>
+                          <input type="text" name="caption" maxlength="150" value="{{ img.caption or '' }}" placeholder="Optional caption..." class="form-control form-control-sm bg-dark text-white border-secondary">
+                        </div>
+                      </div>
+                      <button type="submit" class="btn btn-outline-light btn-sm py-1">
+                        <i class="fas fa-save me-1"></i> Save Category &amp; Caption
                       </button>
                     </form>
+
+                    <!-- Reorder Accessible Controls -->
+                    <div class="d-flex justify-content-between align-items-center pt-1 border-top border-secondary">
+                      <span class="small text-muted"><i class="fas fa-grip-vertical me-1"></i> Drag or move</span>
+                      <div class="btn-group btn-group-sm">
+                        <button type="button" class="btn btn-outline-secondary move-up-btn" data-image-id="{{ img.image_id }}" title="Move earlier" aria-label="Move photo up">
+                          <i class="fas fa-arrow-up"></i>
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary move-down-btn" data-image-id="{{ img.image_id }}" title="Move later" aria-label="Move photo down">
+                          <i class="fas fa-arrow-down"></i>
+                        </button>
+                      </div>
+                    </div>
+
+                    <!-- Primary Actions: Publish/Unpublish, Set Cover, Replace, Delete -->
+                    <div class="d-flex flex-wrap gap-1 pt-1 border-top border-secondary">
+                      {% if not img.is_published %}
+                        <form action="{{ url_for('admin_panel.update_image', image_id=img.image_id) }}" method="POST" class="d-inline">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                          <input type="hidden" name="apartment_id" value="{{ active_apt.apartment_id }}">
+                          <input type="hidden" name="is_published" value="1">
+                          <button type="submit" class="btn btn-success btn-sm py-1 px-2">
+                            <i class="fas fa-check me-1"></i> Publish
+                          </button>
+                        </form>
+                      {% elif would_drop_below_min %}
+                        <button type="button" class="btn btn-outline-warning btn-sm py-1 px-2"
+                                data-open-emergency-modal
+                                data-action-url="{{ url_for('admin_panel.update_image', image_id=img.image_id) }}"
+                                data-action-mode="unpublish"
+                                data-image-label="#{{ img.image_id }} ({{ img.category_label }})">
+                          <i class="fas fa-eye-slash me-1"></i> Unpublish
+                        </button>
+                      {% else %}
+                        <form action="{{ url_for('admin_panel.update_image', image_id=img.image_id) }}" method="POST" class="d-inline">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                          <input type="hidden" name="apartment_id" value="{{ active_apt.apartment_id }}">
+                          <input type="hidden" name="is_published" value="0">
+                          <button type="submit" class="btn btn-outline-warning btn-sm py-1 px-2">
+                            <i class="fas fa-eye-slash me-1"></i> Unpublish
+                          </button>
+                        </form>
+                      {% endif %}
+
+                      {% if img.is_published and not img.is_cover %}
+                        <form action="{{ url_for('admin_panel.set_cover_image', image_id=img.image_id) }}" method="POST" class="d-inline">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                          <input type="hidden" name="apartment_id" value="{{ active_apt.apartment_id }}">
+                          <button type="submit" class="btn btn-outline-gold btn-sm py-1 px-2">
+                            <i class="fas fa-star me-1"></i> Set Cover
+                          </button>
+                        </form>
+                      {% endif %}
+
+                      <button type="button" class="btn btn-outline-info btn-sm py-1 px-2"
+                              data-open-replace-modal
+                              data-replace-url="{{ url_for('admin_panel.replace_image', image_id=img.image_id) }}"
+                              data-replace-label="#{{ img.image_id }} ({{ img.category_label }})">
+                        <i class="fas fa-exchange-alt me-1"></i> Replace
+                      </button>
+
+                      {% if would_drop_below_min %}
+                        <button type="button" class="btn btn-outline-danger btn-sm py-1 px-2 ms-auto"
+                                data-open-emergency-modal
+                                data-action-url="{{ url_for('admin_panel.delete_image', image_id=img.image_id) }}"
+                                data-action-mode="delete"
+                                data-image-label="#{{ img.image_id }} ({{ img.category_label }})">
+                          <i class="fas fa-trash me-1"></i> Delete
+                        </button>
+                      {% else %}
+                        <form action="{{ url_for('admin_panel.delete_image', image_id=img.image_id) }}" method="POST" class="d-inline ms-auto" onsubmit="return confirm('Delete photograph #{{ img.image_id }} permanently?');">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                          <input type="hidden" name="apartment_id" value="{{ active_apt.apartment_id }}">
+                          <button type="submit" class="btn btn-outline-danger btn-sm py-1 px-2">
+                            <i class="fas fa-trash me-1"></i> Delete
+                          </button>
+                        </form>
+                      {% endif %}
+                    </div>
                   </div>
                 </div>
               </div>
             {% endfor %}
           </div>
         {% else %}
-          <p class="small text-muted mb-0">No gallery images uploaded for this suite yet. Primary cover falls back to default image.</p>
+          <div class="text-center py-4 text-muted">
+            <i class="fas fa-images fs-2 text-gold opacity-50 d-block mb-2"></i>
+            <p class="small mb-0">No photographs uploaded for this room yet. Upload at least 5 photographs above to prepare this room for publication.</p>
+          </div>
         {% endif %}
       </div>
-    {% endfor %}
+    {% else %}
+      <div class="alert alert-warning">No apartment rooms found in the database.</div>
+    {% endif %}
 
   </div>
 </section>
 
+<!-- Full-Size Admin Preview Modal (Published & Unpublished Drafts) -->
+<div class="modal fade" id="adminPhotoPreviewModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered">
+    <div class="modal-content bg-dark text-light border-gold">
+      <div class="modal-header border-secondary">
+        <h6 class="modal-title text-gold font-serif" id="adminPreviewModalTitle">Photograph Preview</h6>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body text-center bg-black p-3">
+        <img id="adminPreviewModalImg" src="" alt="Preview" style="max-width: 100%; max-height: 75vh; object-fit: contain;" class="rounded">
+        <p id="adminPreviewModalCaption" class="small text-muted mt-2 mb-0"></p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Replace Photograph Modal -->
+<div class="modal fade" id="replacePhotoModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content bg-dark text-light border-gold">
+      <form id="replacePhotoForm" method="POST" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if active_apt %}<input type="hidden" name="apartment_id" value="{{ active_apt.apartment_id }}">{% endif %}
+        <div class="modal-header border-secondary">
+          <h6 class="modal-title text-gold font-serif"><i class="fas fa-exchange-alt me-1"></i> Replace Photograph <span id="replacePhotoLabel"></span></h6>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-muted">Replacement preserves the photograph's room assignment, category, caption, sort order, cover flag, and published status while atomically swapping the image file.</p>
+          <div class="mb-3">
+            <label class="form-label small text-gold fw-bold">Select Replacement Image (JPG, JPEG, PNG, WEBP · Max 8 MB) *</label>
+            <input type="file" name="image" id="replaceFileInput" class="form-control bg-dark text-white border-secondary" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" required>
+          </div>
+          <div id="replacePreviewWrap" class="text-center d-none">
+            <img id="replacePreviewImg" src="" alt="Replacement Preview" class="img-fluid rounded border border-secondary" style="max-height: 200px; object-fit: contain;">
+          </div>
+        </div>
+        <div class="modal-footer border-secondary">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-gold btn-sm fw-bold"><i class="fas fa-save me-1"></i> Replace Photograph</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Policy 3 Emergency Removal / Unpublish Override Modal -->
+<div class="modal fade" id="emergencyOverrideModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content bg-dark text-light border-danger">
+      <form id="emergencyOverrideForm" method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if active_apt %}<input type="hidden" name="apartment_id" value="{{ active_apt.apartment_id }}">{% endif %}
+        <input type="hidden" name="emergency_override" value="1">
+        <input type="hidden" name="is_published" id="emergencyIsPublishedInput" value="0" disabled>
+        <div class="modal-header border-danger">
+          <h6 class="modal-title text-danger fw-bold"><i class="fas fa-exclamation-triangle me-1"></i> Five-Photograph Minimum Protection</h6>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-light">
+            Removing or unpublishing <strong id="emergencyImageLabel"></strong> will bring this published room below the mandatory minimum of <strong>5 published photographs</strong>.
+          </p>
+          <p class="small text-muted">
+            Ordinary removal is blocked. Please use <strong>Replace</strong> or unpublish the room first. Only proceed with <strong>Emergency Override</strong> for inappropriate or privacy-sensitive imagery — this action records a permanent <code>SECURITY</code> audit event and flags the room as non-compliant.
+          </p>
+          <div class="mb-2">
+            <label for="emergencyReasonInput" class="form-label small text-warning fw-bold">Mandatory Emergency Reason (at least 10 characters) *</label>
+            <textarea name="emergency_reason" id="emergencyReasonInput" rows="3" minlength="10" required class="form-control bg-dark text-white border-danger" placeholder="Describe why immediate removal is required (e.g., guest privacy/inappropriate content)..."></textarea>
+          </div>
+        </div>
+        <div class="modal-footer border-secondary">
+          <button type="button" class="btn btn-outline-light btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-danger btn-sm fw-bold" id="emergencySubmitBtn"><i class="fas fa-shield-alt me-1"></i> Confirm Emergency Override</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
 <script>
 document.addEventListener('DOMContentLoaded', function() {
+  var categoryOptions = {{ category_labels|tojson }};
   var form = document.getElementById('galleryUploadForm');
+  var fileInput = document.getElementById('galleryFileInput');
+  var dropzone = document.getElementById('uploadDropzone');
+  var previewGrid = document.getElementById('preUploadPreviewGrid');
+  var clearBtn = document.getElementById('clearSelectionBtn');
+  var defaultCatSelect = document.getElementById('defaultCategorySelect');
+  var defaultPubSelect = document.getElementById('defaultPublishSelect');
   var alertBox = document.getElementById('galleryAlert');
   var progressBar = document.getElementById('uploadProgressBar');
   var progressContainer = document.getElementById('uploadProgressContainer');
 
-  if (!form) return;
+  function getCsrfToken() {
+    var input = document.querySelector('input[name="csrf_token"]');
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    return (input ? input.value : '') || (meta ? meta.getAttribute('content') : '');
+  }
 
-  form.addEventListener('submit', function(e) {
-    e.preventDefault();
-
-    if (alertBox) {
-      alertBox.className = 'd-none alert';
-      alertBox.innerHTML = '';
+  function renderPreUploadPreviews(files) {
+    if (!previewGrid) return;
+    while (previewGrid.firstChild) {
+      previewGrid.removeChild(previewGrid.firstChild);
     }
-
-    var formData = new FormData(form);
-    var xhr = new XMLHttpRequest();
-
-    if (progressContainer && progressBar) {
-      progressContainer.classList.remove('d-none');
-      progressBar.style.width = '0%';
-      progressBar.textContent = '0%';
+    if (!files || !files.length) {
+      previewGrid.classList.add('d-none');
+      if (clearBtn) clearBtn.classList.add('d-none');
+      return;
     }
+    previewGrid.classList.remove('d-none');
+    if (clearBtn) clearBtn.classList.remove('d-none');
 
-    if (window.showGlobalLoading) {
-      window.showGlobalLoading('Uploading Suite Images', 'Validating format & processing file transfer...');
-    }
+    var defCat = defaultCatSelect ? defaultCatSelect.value : 'other';
+    var defPub = defaultPubSelect ? defaultPubSelect.value : '0';
 
-    xhr.upload.addEventListener('progress', function(e) {
-      if (e.lengthComputable && progressBar) {
-        var percent = Math.round((e.loaded / e.total) * 100);
-        progressBar.style.width = percent + '%';
-        progressBar.textContent = percent + '%';
+    // FAIL-4: Construct every preview card strictly via safe DOM APIs (textContent / properties),
+    // never interpolating user-controlled file.name or labels into innerHTML.
+    Array.from(files).forEach(function(file) {
+      var col = document.createElement('div');
+      col.className = 'col-md-4 col-sm-6';
+
+      var sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+      var tooBig = file.size > (8 * 1024 * 1024);
+
+      var card = document.createElement('div');
+      card.className = 'card bg-dark border ' + (tooBig ? 'border-danger' : 'border-secondary') + ' h-100';
+
+      var thumbWrap = document.createElement('div');
+      thumbWrap.className = 'd-flex align-items-center justify-content-center overflow-hidden';
+      thumbWrap.style.height = '130px';
+      thumbWrap.style.background = '#08090c';
+
+      var imgEl = document.createElement('img');
+      imgEl.className = 'pre-thumb w-100 h-100';
+      imgEl.style.objectFit = 'cover';
+      imgEl.alt = 'Preview';
+      thumbWrap.appendChild(imgEl);
+
+      var body = document.createElement('div');
+      body.className = 'card-body p-2 small';
+
+      var nameEl = document.createElement('div');
+      nameEl.className = 'text-truncate fw-bold text-white';
+      nameEl.title = file.name || '';
+      nameEl.textContent = file.name || '';
+
+      var sizeEl = document.createElement('div');
+      sizeEl.className = (tooBig ? 'text-danger fw-bold' : 'text-muted') + ' mb-2';
+      sizeEl.textContent = sizeMb + ' MB' + (tooBig ? ' (Exceeds 8 MB limit)' : '');
+
+      var catSelect = document.createElement('select');
+      catSelect.name = 'categories';
+      catSelect.className = 'form-select form-select-sm bg-dark text-white border-secondary mb-1';
+      Object.keys(categoryOptions).forEach(function(k) {
+        var opt = document.createElement('option');
+        opt.value = k;
+        opt.textContent = categoryOptions[k];
+        if (k === defCat) opt.selected = true;
+        catSelect.appendChild(opt);
+      });
+
+      var capInput = document.createElement('input');
+      capInput.type = 'text';
+      capInput.name = 'captions';
+      capInput.maxLength = 150;
+      capInput.placeholder = 'Optional caption';
+      capInput.className = 'form-control form-control-sm bg-dark text-white border-secondary mb-1';
+
+      var pubSelect = document.createElement('select');
+      pubSelect.name = 'publish_modes';
+      pubSelect.className = 'form-select form-select-sm bg-dark text-white border-secondary';
+      var optDraft = document.createElement('option');
+      optDraft.value = '0';
+      optDraft.textContent = 'Unpublished Draft';
+      if (defPub === '0') optDraft.selected = true;
+      var optPub = document.createElement('option');
+      optPub.value = '1';
+      optPub.textContent = 'Publish Immediately';
+      if (defPub === '1') optPub.selected = true;
+      pubSelect.appendChild(optDraft);
+      pubSelect.appendChild(optPub);
+
+      body.appendChild(nameEl);
+      body.appendChild(sizeEl);
+      body.appendChild(catSelect);
+      body.appendChild(capInput);
+      body.appendChild(pubSelect);
+
+      card.appendChild(thumbWrap);
+      card.appendChild(body);
+      col.appendChild(card);
+      previewGrid.appendChild(col);
+
+      if (file.type && file.type.startsWith('image/')) {
+        var reader = new FileReader();
+        reader.onload = function(ev) { imgEl.src = ev.target.result; };
+        reader.readAsDataURL(file);
       }
     });
+  }
 
-    xhr.onreadystatechange = function() {
-      if (xhr.readyState === XMLHttpRequest.DONE) {
-        if (window.hideGlobalLoading) window.hideGlobalLoading();
-        if (progressContainer) progressContainer.classList.add('d-none');
-
-        var res = {};
-        try {
-          res = JSON.parse(xhr.responseText);
-        } catch(err) {
-          res = { success: false, message: 'Server returned an invalid response.' };
-        }
-
-        if (xhr.status === 200 && res.success) {
-          if (alertBox) {
-            alertBox.className = 'alert alert-success mt-3';
-            alertBox.innerHTML = '<i class="fas fa-check-circle me-2"></i>' + (res.message || 'Image uploaded successfully!') + ' Refreshing gallery...';
-            alertBox.classList.remove('d-none');
-          }
-          setTimeout(function() {
-            window.location.reload();
-          }, 1000);
-        } else if (xhr.status === 401) {
-          if (res.redirect) {
-            window.location.href = res.redirect;
-          } else {
-            window.location.href = "{{ url_for('auth.login') }}";
-          }
-        } else {
-          if (alertBox) {
-            alertBox.className = 'alert alert-danger mt-3';
-            alertBox.innerHTML = '<i class="fas fa-exclamation-triangle me-2"></i> Upload Failed: ' + (res.message || 'An error occurred during file upload.');
-            alertBox.classList.remove('d-none');
-          }
-        }
+  if (fileInput) {
+    fileInput.addEventListener('change', function() {
+      renderPreUploadPreviews(fileInput.files);
+    });
+  }
+  if (clearBtn && fileInput) {
+    clearBtn.addEventListener('click', function() {
+      fileInput.value = '';
+      renderPreUploadPreviews([]);
+    });
+  }
+  if (dropzone && fileInput) {
+    ['dragenter', 'dragover'].forEach(function(ev) {
+      dropzone.addEventListener(ev, function(e) { e.preventDefault(); dropzone.classList.add('drag-active'); });
+    });
+    ['dragleave', 'drop'].forEach(function(ev) {
+      dropzone.addEventListener(ev, function(e) { e.preventDefault(); dropzone.classList.remove('drag-active'); });
+    });
+    dropzone.addEventListener('drop', function(e) {
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        fileInput.files = e.dataTransfer.files;
+        renderPreUploadPreviews(fileInput.files);
       }
-    };
+    });
+  }
 
-    var csrfInput = form.querySelector('input[name="csrf_token"]');
-    var metaCsrf = document.querySelector('meta[name="csrf-token"]');
-    var csrfToken = (csrfInput ? csrfInput.value : '') || (metaCsrf ? metaCsrf.getAttribute('content') : '');
+  // XHR Upload with Progress Bar
+  if (form) {
+    form.addEventListener('submit', function(e) {
+      e.preventDefault();
+      if (alertBox) {
+        alertBox.className = 'd-none alert';
+        alertBox.textContent = '';
+      }
+      var formData = new FormData(form);
+      var xhr = new XMLHttpRequest();
+      if (progressContainer && progressBar) {
+        progressContainer.classList.remove('d-none');
+        progressBar.style.width = '0%';
+        progressBar.textContent = '0%';
+      }
+      if (window.showGlobalLoading) {
+        window.showGlobalLoading('Uploading Room Photographs', 'Validating image integrity & saving securely...');
+      }
+      xhr.upload.addEventListener('progress', function(ev) {
+        if (ev.lengthComputable && progressBar) {
+          var pct = Math.round((ev.loaded / ev.total) * 100);
+          progressBar.style.width = pct + '%';
+          progressBar.textContent = pct + '%';
+        }
+      });
+      xhr.onreadystatechange = function() {
+        if (xhr.readyState === XMLHttpRequest.DONE) {
+          if (window.hideGlobalLoading) window.hideGlobalLoading();
+          if (progressContainer) progressContainer.classList.add('d-none');
+          var res = {};
+          try { res = JSON.parse(xhr.responseText); } catch (err) { res = { success: false, message: 'Server returned an invalid response.' }; }
+          if (xhr.status === 200 && res.success) {
+            if (alertBox) {
+              alertBox.className = 'alert alert-success mt-2';
+              alertBox.textContent = (res.message || 'Uploaded successfully!') + ' Refreshing gallery...';
+              alertBox.classList.remove('d-none');
+            }
+            setTimeout(function() { window.location.reload(); }, 700);
+          } else if (xhr.status === 401) {
+            window.location.href = res.redirect || "{{ url_for('auth.login') }}";
+          } else if (alertBox) {
+            alertBox.className = 'alert alert-danger mt-2';
+            alertBox.textContent = res.message || 'Upload failed.';
+            alertBox.classList.remove('d-none');
+          }
+        }
+      };
+      xhr.open('POST', form.action, true);
+      xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+      xhr.setRequestHeader('Accept', 'application/json');
+      var csrf = getCsrfToken();
+      if (csrf) xhr.setRequestHeader('X-CSRFToken', csrf);
+      xhr.send(formData);
+    });
+  }
 
-    xhr.open('POST', form.action, true);
-    xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
-    xhr.setRequestHeader('Accept', 'application/json');
-    if (csrfToken) {
-      xhr.setRequestHeader('X-CSRFToken', csrfToken);
-    }
-    xhr.send(formData);
+  // Drag-and-Drop + Accessible Up/Down Reordering
+  var grid = document.getElementById('sortablePhotoGrid');
+  var reorderBadge = document.getElementById('reorderStatusBadge');
+  var draggedCol = null;
+
+  function persistCurrentOrder() {
+    if (!grid) return;
+    var url = grid.getAttribute('data-reorder-url');
+    var ids = Array.from(grid.querySelectorAll('.tha-photo-col')).map(function(c) {
+      return parseInt(c.getAttribute('data-image-id'), 10);
+    });
+    if (reorderBadge) reorderBadge.textContent = 'Saving order...';
+    fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        'X-CSRFToken': getCsrfToken()
+      },
+      body: JSON.stringify({ image_ids: ids })
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (reorderBadge) {
+        reorderBadge.textContent = data.success ? 'Order saved.' : ('Error: ' + (data.message || 'Could not reorder'));
+      }
+      if (data.success) {
+        Array.from(grid.querySelectorAll('.tha-photo-col')).forEach(function(col, idx) {
+          var badge = col.querySelector('.font-monospace');
+          if (badge && badge.textContent.startsWith('#')) badge.textContent = '#' + (idx + 1);
+        });
+      }
+    })
+    .catch(function() {
+      if (reorderBadge) reorderBadge.textContent = 'Network error saving order.';
+    });
+  }
+
+  if (grid) {
+    grid.querySelectorAll('.tha-admin-photo-card').forEach(function(card) {
+      card.addEventListener('dragstart', function(e) {
+        draggedCol = card.closest('.tha-photo-col');
+        card.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+      });
+      card.addEventListener('dragend', function() {
+        card.classList.remove('dragging');
+        grid.querySelectorAll('.tha-admin-photo-card').forEach(function(c) { c.classList.remove('drag-over'); });
+        draggedCol = null;
+      });
+      card.addEventListener('dragover', function(e) {
+        e.preventDefault();
+        card.classList.add('drag-over');
+      });
+      card.addEventListener('dragleave', function() {
+        card.classList.remove('drag-over');
+      });
+      card.addEventListener('drop', function(e) {
+        e.preventDefault();
+        card.classList.remove('drag-over');
+        var targetCol = card.closest('.tha-photo-col');
+        if (!draggedCol || !targetCol || draggedCol === targetCol) return;
+        var cols = Array.from(grid.querySelectorAll('.tha-photo-col'));
+        if (cols.indexOf(draggedCol) < cols.indexOf(targetCol)) {
+          grid.insertBefore(draggedCol, targetCol.nextSibling);
+        } else {
+          grid.insertBefore(draggedCol, targetCol);
+        }
+        persistCurrentOrder();
+      });
+    });
+
+    grid.querySelectorAll('.move-up-btn').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var col = btn.closest('.tha-photo-col');
+        if (col && col.previousElementSibling) {
+          grid.insertBefore(col, col.previousElementSibling);
+          persistCurrentOrder();
+        }
+      });
+    });
+    grid.querySelectorAll('.move-down-btn').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var col = btn.closest('.tha-photo-col');
+        if (col && col.nextElementSibling) {
+          grid.insertBefore(col.nextElementSibling, col);
+          persistCurrentOrder();
+        }
+      });
+    });
+  }
+
+  // Admin Preview Modal
+  var previewModalEl = document.getElementById('adminPhotoPreviewModal');
+  var previewModalImg = document.getElementById('adminPreviewModalImg');
+  var previewModalTitle = document.getElementById('adminPreviewModalTitle');
+  var previewModalCaption = document.getElementById('adminPreviewModalCaption');
+  document.querySelectorAll('[data-admin-preview-src]').forEach(function(el) {
+    el.addEventListener('click', function() {
+      if (!previewModalEl || typeof bootstrap === 'undefined') return;
+      previewModalImg.src = this.getAttribute('data-admin-preview-src');
+      previewModalTitle.textContent = this.getAttribute('data-admin-preview-title') || 'Photograph Preview';
+      previewModalCaption.textContent = this.getAttribute('data-admin-preview-caption') || '';
+      bootstrap.Modal.getOrCreateInstance(previewModalEl).show();
+    });
+  });
+
+  // Replace Modal
+  var replaceModalEl = document.getElementById('replacePhotoModal');
+  var replaceForm = document.getElementById('replacePhotoForm');
+  var replaceLabel = document.getElementById('replacePhotoLabel');
+  var replaceFileInput = document.getElementById('replaceFileInput');
+  var replacePreviewWrap = document.getElementById('replacePreviewWrap');
+  var replacePreviewImg = document.getElementById('replacePreviewImg');
+  document.querySelectorAll('[data-open-replace-modal]').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      if (!replaceModalEl || !replaceForm || typeof bootstrap === 'undefined') return;
+      replaceForm.action = this.getAttribute('data-replace-url');
+      if (replaceLabel) replaceLabel.textContent = this.getAttribute('data-replace-label') || '';
+      if (replaceFileInput) replaceFileInput.value = '';
+      if (replacePreviewWrap) replacePreviewWrap.classList.add('d-none');
+      bootstrap.Modal.getOrCreateInstance(replaceModalEl).show();
+    });
+  });
+  if (replaceFileInput && replacePreviewWrap && replacePreviewImg) {
+    replaceFileInput.addEventListener('change', function() {
+      var f = this.files && this.files[0];
+      if (!f) { replacePreviewWrap.classList.add('d-none'); return; }
+      var reader = new FileReader();
+      reader.onload = function(ev) {
+        replacePreviewImg.src = ev.target.result;
+        replacePreviewWrap.classList.remove('d-none');
+      };
+      reader.readAsDataURL(f);
+    });
+  }
+
+  // Emergency Override Modal
+  var emergModalEl = document.getElementById('emergencyOverrideModal');
+  var emergForm = document.getElementById('emergencyOverrideForm');
+  var emergLabel = document.getElementById('emergencyImageLabel');
+  var emergIsPub = document.getElementById('emergencyIsPublishedInput');
+  var emergReason = document.getElementById('emergencyReasonInput');
+  document.querySelectorAll('[data-open-emergency-modal]').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      if (!emergModalEl || !emergForm || typeof bootstrap === 'undefined') return;
+      emergForm.action = this.getAttribute('data-action-url');
+      if (emergLabel) emergLabel.textContent = this.getAttribute('data-image-label') || '';
+      var mode = this.getAttribute('data-action-mode');
+      if (emergIsPub) emergIsPub.disabled = (mode !== 'unpublish');
+      if (emergReason) emergReason.value = '';
+      bootstrap.Modal.getOrCreateInstance(emergModalEl).show();
+    });
   });
 });
 </script>

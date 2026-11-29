@@ -174,6 +174,64 @@
   </div>
 </section>
 
+<!-- Read-Only Corporate Availability Checker -->
+<section class="py-5 border-bottom border-secondary" id="corporate-availability">
+  <div class="container">
+    <div class="glass-card p-4 border-gold">
+      <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
+        <div>
+          <span class="text-gold-gradient fw-bold text-uppercase small">Live Suite Availability</span>
+          <h3 class="fw-bold text-white mb-0">Check Corporate Stay Availability</h3>
+        </div>
+        <span class="badge bg-dark border border-gold text-gold small">Read-Only Check &mdash; Does Not Reserve Inventory</span>
+      </div>
+
+      <form action="{{ url_for('corporate.corporate_stays') }}#corporate-availability" method="GET" class="row g-3 align-items-end">
+        <div class="col-md-4">
+          <label class="form-label small text-gold fw-bold">Check-In Date *</label>
+          <input type="date" name="check_in" value="{{ check_in_q or '' }}" class="form-control bg-dark text-white border-secondary" required>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small text-gold fw-bold">Check-Out Date *</label>
+          <input type="date" name="check_out" value="{{ check_out_q or '' }}" class="form-control bg-dark text-white border-secondary" required>
+        </div>
+        <div class="col-md-4">
+          <button type="submit" class="btn btn-gold w-100">
+            <i class="fas fa-search me-2"></i> Check Availability
+          </button>
+        </div>
+      </form>
+
+      {% if availability_error %}
+        <div class="alert alert-danger mt-3 mb-0 small">
+          <i class="fas fa-exclamation-triangle me-2"></i> {{ availability_error }}
+        </div>
+      {% elif availability_results is not none %}
+        <div class="mt-4">
+          <p class="small text-muted mb-3">
+            Showing live read-only availability for <strong class="text-white">{{ check_in_q }}</strong> to <strong class="text-white">{{ check_out_q }}</strong> ({{ checked_nights }} night{% if checked_nights != 1 %}s{% endif %}). To reserve units at a negotiated corporate rate, submit an enquiry below or contact our Corporate Desk.
+          </p>
+          <div class="row g-3">
+            {% for cat in availability_results %}
+              <div class="col-md-6 col-lg-3">
+                <div class="p-3 bg-dark border {% if cat.is_available %}border-gold{% else %}border-secondary{% endif %} rounded h-100">
+                  <div class="fw-bold text-white mb-1">{{ cat.name }}</div>
+                  <div class="small text-gold font-monospace mb-2">₦{{ "{:,.2f}".format(cat.price_per_night) }} / night</div>
+                  {% if cat.is_available %}
+                    <span class="badge bg-success">{{ cat.available_units_count }} of {{ cat.total_units }} Unit(s) Available</span>
+                  {% else %}
+                    <span class="badge bg-secondary">Fully Booked for Dates</span>
+                  {% endif %}
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
 <!-- How It Works & Form Section -->
 <section class="py-5" id="corporate-form">
   <div class="container">
@@ -187,23 +245,23 @@
           <div class="step-counter flex-shrink-0">1</div>
           <div>
             <h6 class="fw-bold text-gold mb-1">Get in touch</h6>
-            <p class="small text-muted">Call, WhatsApp, or email us your corporate requirements.</p>
+            <p class="small text-muted">Submit the corporate enquiry form, call, WhatsApp, or email us your requirements.</p>
           </div>
         </div>
 
         <div class="d-flex gap-3 mb-4">
           <div class="step-counter flex-shrink-0">2</div>
           <div>
-            <h6 class="fw-bold text-gold mb-1">Receive a tailored quote</h6>
-            <p class="small text-muted">We confirm availability and send an official corporate rate proposal.</p>
+            <h6 class="fw-bold text-gold mb-1">Availability &amp; negotiated rate</h6>
+            <p class="small text-muted">Our administrator verifies suite availability and agrees on your corporate rate, terms, and mandatory refundable caution fee.</p>
           </div>
         </div>
 
         <div class="d-flex gap-3 mb-4">
           <div class="step-counter flex-shrink-0">3</div>
           <div>
-            <h6 class="fw-bold text-gold mb-1">Confirm the booking</h6>
-            <p class="small text-muted">By corporate invoice, bank transfer, or secure online payment.</p>
+            <h6 class="fw-bold text-gold mb-1">Bank-transfer settlement</h6>
+            <p class="small text-muted">Our desk confirms your corporate reservation and provides official bank-transfer instructions. Once funds arrive, our finance team verifies payment and issues your receipt.</p>
           </div>
         </div>
 
@@ -211,7 +269,7 @@
           <div class="step-counter flex-shrink-0">4</div>
           <div>
             <h6 class="fw-bold text-gold mb-1">Check in</h6>
-            <p class="small text-muted">Your team arrives to a fully serviced, ready apartment.</p>
+            <p class="small text-muted">Your team arrives to a fully serviced, ready apartment after payment verification.</p>
           </div>
         </div>
 
@@ -228,8 +286,9 @@
           <h5 class="text-gold fw-bold mb-2"><i class="fas fa-headset me-2"></i> Talk to our Corporate Desk</h5>
           <p class="small text-light mb-2">Let's build a corporate stay that works for your organisation.</p>
           <div class="small font-monospace text-gold">
-            <div><i class="fas fa-phone me-2"></i>0904 513 5890 · WhatsApp</div>
-            <div><i class="fas fa-envelope me-2"></i>info@theheightapts.com</div>
+            <div class="mb-1"><i class="fas fa-phone me-2"></i><a href="tel:+2349045135890" class="text-gold text-decoration-none">0904 513 5890</a></div>
+            <div class="mb-1"><i class="fab fa-whatsapp me-2"></i><a href="https://wa.me/2349045135890" target="_blank" rel="noopener" class="text-gold text-decoration-none">WhatsApp Corporate Desk</a></div>
+            <div class="mb-1"><i class="fas fa-envelope me-2"></i><a href="mailto:info@theheightapartments.com" class="text-gold text-decoration-none">info@theheightapartments.com</a></div>
             <div class="mt-2 text-muted">#StayTheHeight | CAC BN7684830</div>
           </div>
         </div>
@@ -240,9 +299,9 @@
       <div class="col-lg-7">
         <div class="glass-card p-5 border-gold">
           <div class="mb-4">
-            <span class="text-gold-gradient fw-bold text-uppercase">Corporate Booking Form</span>
+            <span class="text-gold-gradient fw-bold text-uppercase">Corporate Enquiry Form</span>
             <h3 class="fw-bold text-white mt-1">Request Your Corporate Rate</h3>
-            <p class="small text-muted">Complete the fields below. Our Corporate Desk will respond promptly.</p>
+            <p class="small text-muted">Complete the fields below. Submitting an enquiry does not automatically reserve inventory; our Corporate Desk will confirm availability and negotiate your corporate rate.</p>
           </div>
 
           <form action="{{ url_for('corporate.submit_enquiry') }}" method="POST">
@@ -271,27 +330,27 @@
 
               <div class="col-md-6">
                 <label class="form-label small text-gold fw-bold">Check-In Date *</label>
-                <input type="date" name="check_in" class="form-control bg-dark text-white border-secondary" required>
+                <input type="date" name="check_in" value="{{ check_in_q or '' }}" class="form-control bg-dark text-white border-secondary" required>
               </div>
 
               <div class="col-md-6">
                 <label class="form-label small text-gold fw-bold">Check-Out Date *</label>
-                <input type="date" name="check_out" class="form-control bg-dark text-white border-secondary" required>
+                <input type="date" name="check_out" value="{{ check_out_q or '' }}" class="form-control bg-dark text-white border-secondary" required>
               </div>
 
-              <div class="col-md-6">
+              <div class="col-md-4">
                 <label class="form-label small text-gold fw-bold">Number of Guests</label>
                 <input type="number" name="guest_count" class="form-control bg-dark text-white border-secondary" value="1" min="1">
               </div>
 
-              <div class="col-md-6">
-                <label class="form-label small text-gold fw-bold">Apartment Preference</label>
-                <select name="apartment_preference" class="form-select bg-dark text-white border-secondary">
-                  <option value="3-Bedrooms Premium Apartment">3-Bedrooms Premium Apartment</option>
-                  <option value="2-Bedrooms well funished">2-Bedrooms well funished</option>
-                  <option value="1-Bedroom tastefully finished">1-Bedroom tastefully finished</option>
-                  <option value="Studio Apartment Premium">Studio Apartment Premium</option>
-                </select>
+              <div class="col-md-4">
+                <label class="form-label small text-gold fw-bold">Number of Suites</label>
+                <input type="number" name="suite_count" class="form-control bg-dark text-white border-secondary" value="1" min="1">
+              </div>
+
+              <div class="col-md-4">
+                <label class="form-label small text-gold fw-bold">Budget Range (Optional)</label>
+                <input type="text" name="budget_range" class="form-control bg-dark text-white border-secondary" placeholder="e.g. ₦500k - ₦1M">
               </div>
 
               <div class="col-12">
@@ -302,9 +361,9 @@
               <!-- Corporate Booking Policy Section -->
               <div class="col-12 mt-4">
                 <div class="p-3 bg-dark border border-secondary rounded-3 small">
-                  <h6 class="text-gold fw-bold mb-2"><i class="fas fa-shield-alt me-1"></i> Corporate Booking Policy</h6>
+                  <h6 class="text-gold fw-bold mb-2"><i class="fas fa-shield-alt me-1"></i> Corporate Booking &amp; Bank-Transfer Policy</h6>
                   <p class="text-muted mb-2">
-                    Bookings are confirmed upon receipt of an official corporate purchase order, bank transfer, or card payment. Cancellations follow our Moderate Policy. All guest credentials must be submitted for NDPR security verification.
+                    Corporate bookings are administrator-managed and settled strictly by bank transfer (Paystack/online card checkout is not used for corporate bookings). Every corporate booking includes a mandatory refundable ₦{{ "{:,.2f}".format(mandatory_caution_fee or 50000.00) }} caution fee, refunded after checkout inspection subject to terms. All guest credentials must be submitted for NDPR security verification.
                   </p>
                   <div class="form-check">
                     <input class="form-check-input" type="checkbox" id="corporatePolicyCheck" required>

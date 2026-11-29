@@ -1,6 +1,6 @@
 from flask import current_app, has_app_context
 from app.extensions import db
-from app.models import Role, User, SuperAdmin, Admin, Category, Apartment, Facility, Amenity
+from app.models import Role, User, SuperAdmin, Admin, Category, Apartment
 
 def seed_database(app_instance=None):
     ctx = None

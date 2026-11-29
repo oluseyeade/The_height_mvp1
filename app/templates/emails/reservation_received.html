@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reservation Received (Payment Pending) — The Height Apartments</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #0b0b0b; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #e0e0e0;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #0b0b0b; padding: 40px 15px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" style="max-width: 600px; background-color: #161616; border: 1px solid rgba(209, 152, 40, 0.35); border-radius: 12px; overflow: hidden;" cellspacing="0" cellpadding="0">
+          <tr>
+            <td style="padding: 32px 30px 24px; text-align: center; border-bottom: 1px solid rgba(209, 152, 40, 0.2); background-color: #1c1c1c;">
+              <h1 style="margin: 0; font-family: Georgia, serif; font-size: 24px; color: #d4af37; letter-spacing: 2px; text-transform: uppercase;">THE HEIGHT APARTMENTS</h1>
+              <p style="margin: 6px 0 0; font-size: 11px; color: #ffffff; letter-spacing: 3px; text-transform: uppercase;">Reservation Request Received</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding: 32px 30px;">
+              <p style="margin: 0 0 12px;">
+                <span style="display: inline-block; background-color: #d4af37; color: #0b0b0b; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 4px; text-transform: uppercase; letter-spacing: 1px;">Payment Pending &mdash; Not Yet Confirmed</span>
+              </p>
+              <h2 style="margin: 8px 0 16px; font-size: 20px; color: #ffffff;">Hello {{ booking.guest_name or 'Valued Guest' }},</h2>
+              <p style="margin: 0 0 20px; font-size: 14px; line-height: 1.6; color: #d4d4d4;">
+                We have received your reservation request. Please note that <strong>your booking is NOT yet confirmed</strong> &mdash; your suite will be confirmed only after payment is successfully verified.
+              </p>
+
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="8" style="background-color: #0f0f0f; border: 1px solid #2b2b2b; border-radius: 8px; font-size: 13px; color: #e0e0e0; margin-bottom: 20px;">
+                <tr>
+                  <td style="color: #9e9e9e; border-bottom: 1px solid #222222;">Reservation Reference</td>
+                  <td align="right" style="color: #d4af37; font-weight: 700; font-family: 'Courier New', monospace; border-bottom: 1px solid #222222;">{{ booking.booking_ref }}</td>
+                </tr>
+                <tr>
+                  <td style="color: #9e9e9e; border-bottom: 1px solid #222222;">Suite</td>
+                  <td align="right" style="color: #ffffff; border-bottom: 1px solid #222222;">{{ booking.apartment.title if booking.apartment else 'Selected Suite' }}</td>
+                </tr>
+                <tr>
+                  <td style="color: #9e9e9e; border-bottom: 1px solid #222222;">Check-in</td>
+                  <td align="right" style="color: #ffffff; border-bottom: 1px solid #222222;">{{ booking.check_in.strftime('%d %b %Y') if booking.check_in else '' }}</td>
+                </tr>
+                <tr>
+                  <td style="color: #9e9e9e; border-bottom: 1px solid #222222;">Check-out</td>
+                  <td align="right" style="color: #ffffff; border-bottom: 1px solid #222222;">{{ booking.check_out.strftime('%d %b %Y') if booking.check_out else '' }}</td>
+                </tr>
+                <tr>
+                  <td style="color: #9e9e9e; border-bottom: 1px solid #222222;">Accommodation Fee</td>
+                  <td align="right" style="color: #ffffff; border-bottom: 1px solid #222222;">&#8358;{{ "{:,.2f}".format(booking.final_amount or booking.total_price or 0) }}</td>
+                </tr>
+                {% if booking.discount_amount and booking.discount_amount > 0 %}
+                <tr>
+                  <td style="color: #9e9e9e; border-bottom: 1px solid #222222;">Referral Discount (3%)</td>
+                  <td align="right" style="color: #4dd0e1; border-bottom: 1px solid #222222;">-&#8358;{{ "{:,.2f}".format(booking.discount_amount) }}</td>
+                </tr>
+                {% endif %}
+                <tr>
+                  <td style="color: #9e9e9e; border-bottom: 1px solid #222222;">Refundable Caution Fee</td>
+                  <td align="right" style="color: #ffffff; border-bottom: 1px solid #222222;">&#8358;{{ "{:,.2f}".format(booking.caution_fee or 50000.00) }}</td>
+                </tr>
+                <tr>
+                  <td style="color: #d4af37; font-weight: 700;">Total Payable</td>
+                  <td align="right" style="color: #d4af37; font-weight: 700; font-family: 'Courier New', monospace;">&#8358;{{ "{:,.2f}".format(total_payable) }}</td>
+                </tr>
+              </table>
+
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: rgba(209, 152, 40, 0.08); border-left: 3px solid #d4af37; border-radius: 4px; margin: 16px 0;">
+                <tr>
+                  <td style="padding: 12px 16px; font-size: 13px; color: #e0e0e0; line-height: 1.5;">
+                    <strong style="color: #d4af37;">Important Notice:</strong> Temporary holds expire if payment is not completed within the checkout window. A separate confirmation email with your receipt will be sent once payment is verified.
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding: 20px 30px; text-align: center; border-top: 1px solid rgba(255, 255, 255, 0.08); background-color: #0e0e0e;">
+              <p style="margin: 0; font-size: 12px; color: #666666;">
+                The Height Apartments &bull; Ikeja, Lagos, Nigeria<br>
+                Questions? Contact <a href="mailto:info@theheightapartments.com" style="color: #d4af37; text-decoration: none;">info@theheightapartments.com</a>
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

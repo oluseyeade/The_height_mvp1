@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+
+{% block title %}Google Authenticator Verification (Step 3 of 3) | The Height AMRS{% endblock %}
+
+{% block content %}
+<section class="py-5 position-relative min-vh-100 d-flex align-items-center" style="background: radial-gradient(circle at top right, rgba(212, 175, 55, 0.15), transparent 60%), radial-gradient(circle at bottom left, rgba(15, 23, 42, 0.95), #0b0f19);">
+  <div class="container py-4">
+    <div class="row justify-content-center">
+      <div class="col-12 col-md-8 col-lg-5">
+
+        <div class="card bg-dark border-gold text-white shadow-lg rounded-4 overflow-hidden" style="background: rgba(15, 23, 42, 0.9) !important; backdrop-filter: blur(16px); border: 1px solid rgba(212, 175, 55, 0.35);">
+          <div class="card-header bg-transparent border-bottom border-gold py-4 text-center">
+            <div class="d-inline-flex align-items-center justify-content-center rounded-circle mb-3" style="width: 68px; height: 68px; background: rgba(212, 175, 55, 0.15); border: 1px solid rgba(212, 175, 55, 0.4);">
+              <i class="fas {{ 'fa-key' if mode == 'recovery' else 'fa-shield-alt' }} fs-2 text-gold"></i>
+            </div>
+            <h3 class="fw-bold text-white font-serif mb-1">
+              {{ 'Recovery Code Verification' if mode == 'recovery' else 'Google Authenticator' }}
+            </h3>
+            <p class="text-gold small mb-0 font-sans tracking-wide">STEP 3 OF 3 &bull; FINAL AUTHENTICATION LAYER</p>
+          </div>
+
+          <div class="card-body p-4 p-md-5">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+              {% if messages %}
+                {% for category, message in messages %}
+                  <div class="alert alert-{{ category if category != 'error' else 'danger' }} alert-dismissible fade show border-0 rounded-3 shadow-sm mb-4" role="alert">
+                    {{ message }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                  </div>
+                {% endfor %}
+              {% endif %}
+            {% endwith %}
+
+            {% if mode == 'recovery' %}
+              <p class="text-light opacity-90 small text-center mb-4">
+                Enter one of your unused single-use recovery codes (format: <code>XXXX-XXXX-XXXX</code>). Each code can only be used once.
+              </p>
+              <form action="{{ url_for('admin_panel.superadmin_totp_recovery') }}" method="POST" id="recoveryVerifyForm">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="mb-4 text-center">
+                  <label for="recovery_code" class="form-label text-gold small fw-bold text-uppercase d-block mb-2">Single-Use Recovery Code</label>
+                  <input
+                    type="text"
+                    class="form-control form-control-lg bg-dark text-white border-gold text-center font-monospace fw-bold fs-4 py-3 rounded-3"
+                    id="recovery_code"
+                    name="recovery_code"
+                    maxlength="20"
+                    placeholder="XXXX-XXXX-XXXX"
+                    autocomplete="off"
+                    required
+                    autofocus
+                    style="letter-spacing: 0.18em; background: rgba(11, 15, 25, 0.85) !important; border-color: rgba(212, 175, 55, 0.5);"
+                  >
+                </div>
+                <button type="submit" class="btn btn-gold btn-lg w-100 py-3 fw-bold text-uppercase tracking-wider shadow-lg mb-3">
+                  <i class="fas fa-unlock-alt me-2"></i> Verify Recovery Code
+                </button>
+              </form>
+              <div class="d-flex justify-content-between pt-3 border-top border-secondary small">
+                <a href="{{ url_for('admin_panel.superadmin_totp_verify') }}" class="text-gold text-decoration-none">
+                  <i class="fas fa-mobile-alt me-1"></i> Use Google Authenticator Instead
+                </a>
+                <a href="{{ url_for('admin_panel.admin_login') }}" class="text-light text-opacity-75 text-decoration-none">
+                  <i class="fas fa-arrow-left me-1"></i> Back to Login
+                </a>
+              </div>
+            {% else %}
+              <p class="text-light opacity-90 small text-center mb-4">
+                Open <strong>Google Authenticator</strong> and enter the current 6-digit verification code for <strong>The Height Apartments</strong>.
+              </p>
+              <form action="{{ url_for('admin_panel.superadmin_totp_verify') }}" method="POST" id="totpVerifyForm">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="mb-4 text-center">
+                  <label for="totp_code" class="form-label text-gold small fw-bold text-uppercase d-block mb-2">6-Digit Authenticator Code</label>
+                  <input
+                    type="text"
+                    class="form-control form-control-lg bg-dark text-white border-gold text-center font-monospace fw-bold fs-2 py-3 rounded-3"
+                    id="totp_code"
+                    name="totp_code"
+                    maxlength="6"
+                    pattern="[0-9]{6}"
+                    inputmode="numeric"
+                    autocomplete="one-time-code"
+                    placeholder="------"
+                    required
+                    autofocus
+                    style="letter-spacing: 0.5em; background: rgba(11, 15, 25, 0.85) !important; border-color: rgba(212, 175, 55, 0.5);"
+                  >
+                  <div class="form-text text-light opacity-75 small mt-2">
+                    Codes refresh every 30 seconds and cannot be reused.
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-gold btn-lg w-100 py-3 fw-bold text-uppercase tracking-wider shadow-lg mb-3">
+                  <i class="fas fa-lock me-2"></i> Verify &amp; Access Dashboard
+                </button>
+              </form>
+              <div class="d-flex justify-content-between pt-3 border-top border-secondary small">
+                <a href="{{ url_for('admin_panel.superadmin_totp_recovery') }}" class="text-gold text-decoration-none">
+                  <i class="fas fa-key me-1"></i> Use a Recovery Code
+                </a>
+                <a href="{{ url_for('admin_panel.admin_login') }}" class="text-light text-opacity-75 text-decoration-none">
+                  <i class="fas fa-arrow-left me-1"></i> Back to Login
+                </a>
+              </div>
+            {% endif %}
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+</section>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const inp = document.getElementById('totp_code');
+  if (inp) {
+    inp.addEventListener('input', function() {
+      this.value = this.value.replace(/[^0-9]/g, '');
+      if (this.value.length === 6) {
+        document.getElementById('totpVerifyForm').submit();
+      }
+    });
+  }
+});
+</script>
+{% endblock %}

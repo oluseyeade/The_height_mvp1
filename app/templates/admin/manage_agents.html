@@ -213,61 +213,6 @@
 
                       </ul>
                     </div>
-
-                    <!-- Modal: View Agent Profile & QR Code -->
-                    <div class="modal fade text-start" id="viewAgentModal{{ a.agent_id }}" tabindex="-1" aria-hidden="true">
-                      <div class="modal-dialog modal-lg modal-dialog-centered">
-                        <div class="modal-content bg-dark border-gold text-light">
-                          <div class="modal-header border-secondary">
-                            <h5 class="modal-title font-serif text-gold"><i class="fas fa-id-card me-2"></i> Agent Profile: {{ a.agent_code }}</h5>
-                            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                          </div>
-                          <div class="modal-body">
-                            <div class="row g-3">
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Agent Details</h6>
-                                <p class="mb-1"><strong>Full Name:</strong> {{ a.user.full_name if a.user else 'N/A' }}</p>
-                                <p class="mb-1"><strong>Email:</strong> {{ a.user.email if a.user else 'N/A' }}</p>
-                                <p class="mb-1"><strong>Phone:</strong> {{ a.user.phone if a.user else 'N/A' }}</p>
-                                <p class="mb-1"><strong>Registration Date:</strong> {{ a.registration_date.strftime('%Y-%m-%d %H:%M') if a.registration_date else '' }}</p>
-                                <p class="mb-1"><strong>Status:</strong> <span class="badge bg-gold text-dark">{{ a.status }}</span></p>
-                              </div>
-
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Payout Account Details</h6>
-                                <p class="mb-1"><strong>Bank Name:</strong> {{ a.bank_name or 'Not Provided' }}</p>
-                                <p class="mb-1"><strong>Account Number:</strong> {{ a.account_number or 'Not Provided' }}</p>
-                                <p class="mb-1"><strong>Commission Rate:</strong> {{ a.commission_rate or 10.00 }}%</p>
-                                <p class="mb-1"><strong>Performance Rank:</strong> <span class="badge bg-info text-dark font-monospace">{{ stats.badge }}</span></p>
-                              </div>
-
-                              <div class="col-12"><hr class="border-secondary my-2"></div>
-
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Referral Links &amp; Tools</h6>
-                                <label class="form-label small text-muted mb-1">Referral Code</label>
-                                <input type="text" class="form-control form-control-sm bg-dark text-gold font-monospace border-secondary mb-2" readonly value="{{ a.agent_code }}">
-                                <label class="form-label small text-muted mb-1">Tracking Link</label>
-                                <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary" readonly value="http://localhost:5050/?ref={{ a.agent_code }}">
-                              </div>
-
-                              <div class="col-md-6">
-                                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Performance Summary</h6>
-                                <p class="mb-1"><strong>Link Clicks / Scans:</strong> {{ stats.clicks }}</p>
-                                <p class="mb-1"><strong>Confirmed Bookings:</strong> {{ stats.bookings_count }}</p>
-                                <p class="mb-1"><strong>Total Revenue Driven:</strong> ₦{{ "{:,.2f}".format(stats.revenue) }}</p>
-                                <p class="mb-1"><strong>Total Commission Earned:</strong> ₦{{ "{:,.2f}".format(stats.earned) }}</p>
-                                <p class="mb-1 text-warning"><strong>Outstanding Balance:</strong> ₦{{ "{:,.2f}".format(stats.pending) }}</p>
-                              </div>
-                            </div>
-                          </div>
-                          <div class="modal-footer border-secondary">
-                            <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Close</button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
                   </td>
                 </tr>
               {% endfor %}
@@ -322,4 +267,63 @@
 
   </div>
 </section>
+
+{% if agents %}
+  {% for a in agents %}
+    {% set stats = agent_stats.get(a.agent_id, {}) %}
+    <!-- Modal: View Agent Profile & QR Code -->
+    <div class="modal fade text-start" id="viewAgentModal{{ a.agent_id }}" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content bg-dark border-gold text-light">
+          <div class="modal-header border-secondary">
+            <h5 class="modal-title font-serif text-gold"><i class="fas fa-id-card me-2"></i> Agent Profile: {{ a.agent_code }}</h5>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div class="row g-3">
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Agent Details</h6>
+                <p class="mb-1"><strong>Full Name:</strong> {{ a.user.full_name if a.user else 'N/A' }}</p>
+                <p class="mb-1"><strong>Email:</strong> {{ a.user.email if a.user else 'N/A' }}</p>
+                <p class="mb-1"><strong>Phone:</strong> {{ a.user.phone if a.user else 'N/A' }}</p>
+                <p class="mb-1"><strong>Registration Date:</strong> {{ a.registration_date.strftime('%Y-%m-%d %H:%M') if a.registration_date else '' }}</p>
+                <p class="mb-1"><strong>Status:</strong> <span class="badge bg-gold text-dark">{{ a.status }}</span></p>
+              </div>
+
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Payout Account Details</h6>
+                <p class="mb-1"><strong>Bank Name:</strong> {{ a.bank_name or 'Not Provided' }}</p>
+                <p class="mb-1"><strong>Account Number:</strong> {{ a.account_number or 'Not Provided' }}</p>
+                <p class="mb-1"><strong>Commission Rate:</strong> {{ a.commission_rate or 10.00 }}%</p>
+                <p class="mb-1"><strong>Performance Rank:</strong> <span class="badge bg-info text-dark font-monospace">{{ stats.badge }}</span></p>
+              </div>
+
+              <div class="col-12"><hr class="border-secondary my-2"></div>
+
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Referral Links &amp; Tools</h6>
+                <label class="form-label small text-muted mb-1">Referral Code</label>
+                <input type="text" class="form-control form-control-sm bg-dark text-gold font-monospace border-secondary mb-2" readonly value="{{ a.agent_code }}">
+                <label class="form-label small text-muted mb-1">Tracking Link</label>
+                <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary" readonly value="http://localhost:5050/?ref={{ a.agent_code }}">
+              </div>
+
+              <div class="col-md-6">
+                <h6 class="text-gold fw-bold font-monospace border-bottom border-secondary pb-1">Performance Summary</h6>
+                <p class="mb-1"><strong>Link Clicks / Scans:</strong> {{ stats.clicks }}</p>
+                <p class="mb-1"><strong>Confirmed Bookings:</strong> {{ stats.bookings_count }}</p>
+                <p class="mb-1"><strong>Total Revenue Driven:</strong> ₦{{ "{:,.2f}".format(stats.revenue) }}</p>
+                <p class="mb-1"><strong>Total Commission Earned:</strong> ₦{{ "{:,.2f}".format(stats.earned) }}</p>
+                <p class="mb-1 text-warning"><strong>Outstanding Balance:</strong> ₦{{ "{:,.2f}".format(stats.pending) }}</p>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer border-secondary">
+            <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  {% endfor %}
+{% endif %}
 {% endblock %}

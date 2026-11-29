@@ -16,3 +16,6 @@ gunicorn>=21.2.0
 redis>=5.0.1
 celery>=5.3.6
 requests>=2.31.0
+boto3>=1.34.0
+pyotp>=2.9.0
+cryptography>=42.0.0

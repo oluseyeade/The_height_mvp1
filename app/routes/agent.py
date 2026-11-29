@@ -1,21 +1,12 @@
-import threading
 from flask import render_template, request, flash, redirect, url_for, jsonify, send_file, current_app
-from flask_login import current_user, login_user
-from flask_mail import Message
-from app.extensions import db, mail
+from flask_login import current_user
+from app.extensions import db
 from app.models import Agent, User
 from app.decorators import agent_only
-from app.services import UserService
+from app.services import UserService, EmailService
 from app.utils import generate_agent_qrcode
 
 user_service = UserService()
-
-def _send_async_agent_email(app_obj, email_msg):
-    with app_obj.app_context():
-        try:
-            mail.send(email_msg)
-        except Exception as e:
-            app_obj.logger.warning(f"Async agent welcome email skipped: {str(e)}")
 
 def init_agent_routes(app):
     @app.route('/agents/', endpoint='agents.agent_portal')
@@ -78,28 +69,10 @@ def init_agent_routes(app):
             qr_url, _ = generate_agent_qrcode(agent.agent_code, referral_link)
 
             try:
-                email_msg = Message(
-                    subject='Welcome to The Height Agent Partnership',
-                    recipients=[email],
-                    body=(
-                        f"Dear {user.full_name},\n\n"
-                        f"Thank you for becoming our official Referral Agent. Your registration has been received successfully.\n\n"
-                        f"Welcome as an official Referral Agent of The Height Premium Apartments!\n\n"
-                        f"Your Referral Code: {agent.agent_code}\n"
-                        f"Your Referral Link: {referral_link}\n"
-                        f"Your QR Code Asset: {request.host_url.rstrip('/')}{qr_url}\n\n"
-                        f"Instructions: You can now begin referring clients using your unique referral link and referral code.\n\n"
-                        f"We appreciate your partnership and wish you success.\n\n"
-                        f"Kind regards,\n"
-                        f"The Height Apartments Team"
-                    )
-                )
-                threading.Thread(
-                    target=_send_async_agent_email,
-                    args=(current_app._get_current_object(), email_msg)
-                ).start()
+                full_qr_url = f"{request.host_url.rstrip('/')}{qr_url}" if qr_url else None
+                EmailService.send_agent_welcome_email(user, agent, referral_link, qr_url=full_qr_url)
             except Exception as e:
-                current_app.logger.warning(f"Async email thread creation failed: {e}")
+                current_app.logger.warning(f"Agent welcome email dispatch failed: {EmailService._sanitize_error(e)}")
 
             flash(f'Dear {user.full_name}, your registration has been received successfully! Please log in to complete your secure email verification.', 'success')
             return redirect(url_for('auth.login'))

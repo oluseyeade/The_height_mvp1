@@ -1,7 +1,6 @@
 from flask import request, flash, redirect, url_for
 from flask_login import current_user
 from app.decorators import superadmin_only
-from app.models import Booking
 from app.services import RefundService
 
 refund_service = RefundService()

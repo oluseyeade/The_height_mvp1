@@ -11,15 +11,29 @@
       <span class="navbar-toggler-icon"></span>
     </button>
 
-    <!-- Header Navigation Items strictly limited to: Agent, Contact Us, Register, Login -->
+    <!-- Header Navigation Items: Cooperate Booking, Agent, Contact Us, Register, Login -->
     <div class="collapse navbar-collapse" id="navbarMarriottNav">
       <ul class="navbar-nav ms-auto align-items-lg-center gap-lg-3">
         
-        <!-- Agent -->
+        <!-- Cooperate Booking -->
         <li class="nav-item">
-          <a class="nav-link {{ 'active' if 'agents' in request.endpoint }}" href="{{ url_for('agents.agent_portal') }}#agent-register">
+          <a class="nav-link {{ 'active' if request.endpoint and 'corporate' in request.endpoint }}" href="{{ url_for('corporate.corporate_stays') }}">
+            <i class="fas fa-building text-gold me-1 d-lg-none"></i> Corporate Booking
+          </a>
+        </li>
+
+        <!-- Agent Dropdown -->
+        <li class="nav-item dropdown">
+          <a class="nav-link dropdown-toggle {{ 'active' if request.endpoint and 'agents' in request.endpoint }}" href="#" id="agentDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
             <i class="fas fa-handshake text-gold me-1 d-lg-none"></i> Agent
           </a>
+          <ul class="dropdown-menu" aria-labelledby="agentDropdown">
+            <li>
+              <a class="dropdown-item" href="{{ url_for('agents.agent_portal') }}#agent-register">
+                <i class="fas fa-handshake text-gold me-2"></i> Become an Agent
+              </a>
+            </li>
+          </ul>
         </li>
 
         <!-- Contact Us -->
