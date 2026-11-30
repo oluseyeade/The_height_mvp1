@@ -442,7 +442,7 @@
               <div class="mb-3">
                 <label class="form-label text-gold small fw-bold">Negotiated Accommodation Discount (NGN)</label>
                 <input type="number" step="0.01" min="0" name="discount" class="form-control bg-dark text-white border-secondary" value="{{ '%.2f'|format(latest_q.discount) if latest_q and latest_q.discount else '0.00' }}">
-                <div class="form-text text-muted small">Applies strictly to accommodation. Mandatory ₦{{ "{:,.2f}".format(mandatory_caution_fee) }} refundable caution fee is added separately.</div>
+                <div class="form-text text-light opacity-75 small">Applies strictly to accommodation. Mandatory ₦{{ "{:,.2f}".format(mandatory_caution_fee) }} refundable caution fee is added to the total quotation payable.</div>
               </div>
               <div class="mb-3">
                 <label class="form-label text-gold small fw-bold">Accommodation Category</label>

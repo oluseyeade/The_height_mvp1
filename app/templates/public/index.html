@@ -20,16 +20,16 @@
 
     <!-- Booking.com-Inspired Persistent Search Widget -->
     <div class="glass-card p-4 max-w-1000 mx-auto border-gold shadow-lg" style="background: rgba(22, 22, 22, 0.95);">
-      <form action="{{ url_for('apartments.list_apartments') }}" method="GET" class="row g-3 align-items-end text-start">
+      <form action="{{ url_for('apartments.list_apartments') }}" method="GET" id="heroSearchForm" class="row g-3 align-items-end text-start">
         
         <div class="col-lg-3 col-md-6">
-          <label class="form-label small text-gold fw-bold mb-1"><i class="fas fa-calendar-alt me-1"></i> Check-In Date</label>
-          <input type="date" name="check_in" class="form-control bg-dark text-white border-secondary" value="{{ booking_session.check_in if booking_session else '' }}" required>
+          <label class="form-label small text-gold fw-bold mb-1" for="hero_check_in"><i class="fas fa-calendar-alt me-1"></i> Check-In Date</label>
+          <input type="date" name="check_in" id="hero_check_in" class="form-control bg-dark text-white border-secondary" value="{{ booking_session.check_in if booking_session else '' }}" required>
         </div>
 
         <div class="col-lg-3 col-md-6">
-          <label class="form-label small text-gold fw-bold mb-1"><i class="fas fa-calendar-check me-1"></i> Check-Out Date</label>
-          <input type="date" name="check_out" class="form-control bg-dark text-white border-secondary" value="{{ booking_session.check_out if booking_session else '' }}" required>
+          <label class="form-label small text-gold fw-bold mb-1" for="hero_check_out"><i class="fas fa-calendar-check me-1"></i> Check-Out Date</label>
+          <input type="date" name="check_out" id="hero_check_out" class="form-control bg-dark text-white border-secondary" value="{{ booking_session.check_out if booking_session else '' }}" required>
         </div>
 
         <div class="col-lg-2 col-md-6">
@@ -60,6 +60,9 @@
         </div>
 
       </form>
+      <div id="heroDateError" class="alert alert-danger py-2 px-3 small mt-3 mb-0 text-start d-none" role="alert">
+        <i class="fas fa-exclamation-triangle me-2"></i><span id="heroDateErrorText"></span>
+      </div>
     </div>
 
     <p class="small text-gold mt-4 mb-0 font-monospace">
@@ -201,4 +204,112 @@
   </div>
 </section>
 
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  document.addEventListener('DOMContentLoaded', function() {
+    var heroForm = document.getElementById('heroSearchForm');
+    var checkInInput = document.getElementById('hero_check_in');
+    var checkOutInput = document.getElementById('hero_check_out');
+    var errorBox = document.getElementById('heroDateError');
+    var errorText = document.getElementById('heroDateErrorText');
+    if (!heroForm || !checkInInput || !checkOutInput) return;
+
+    function pad2(n) { return n < 10 ? '0' + n : String(n); }
+    function getLocalTodayYMD() {
+      var now = new Date();
+      return now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(now.getDate());
+    }
+    function parseYMDToUTCms(ymd) {
+      if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
+      var parts = ymd.split('-');
+      var y = parseInt(parts[0], 10);
+      var m = parseInt(parts[1], 10);
+      var d = parseInt(parts[2], 10);
+      var ms = Date.UTC(y, m - 1, d);
+      var check = new Date(ms);
+      if (check.getUTCFullYear() !== y || check.getUTCMonth() !== (m - 1) || check.getUTCDate() !== d) return null;
+      return ms;
+    }
+    function addDaysYMD(ymd, days) {
+      var ms = parseYMDToUTCms(ymd);
+      if (ms === null) return '';
+      var dt = new Date(ms + days * 86400000);
+      return dt.getUTCFullYear() + '-' + pad2(dt.getUTCMonth() + 1) + '-' + pad2(dt.getUTCDate());
+    }
+    function showHeroError(msg) {
+      if (!errorBox || !errorText) return;
+      if (msg) {
+        errorText.textContent = msg;
+        errorBox.classList.remove('d-none');
+      } else {
+        errorText.textContent = '';
+        errorBox.classList.add('d-none');
+      }
+    }
+    function updateHeroBoundsAndValidate(requireBoth) {
+      var todayYMD = getLocalTodayYMD();
+      checkInInput.min = todayYMD;
+      var cin = (checkInInput.value || '').trim();
+      var cout = (checkOutInput.value || '').trim();
+      var baseYMD = (parseYMDToUTCms(cin) !== null && cin >= todayYMD) ? cin : todayYMD;
+      var minOut = addDaysYMD(baseYMD, 1);
+      if (minOut) checkOutInput.min = minOut;
+
+      if (!cin && !cout) {
+        if (requireBoth) {
+          showHeroError('Please select both check-in and check-out dates.');
+          return false;
+        }
+        showHeroError('');
+        return true;
+      }
+      if (!cin || !cout) {
+        if (requireBoth) {
+          showHeroError('Please select both check-in and check-out dates.');
+          return false;
+        }
+        if (cin && (parseYMDToUTCms(cin) === null || cin < todayYMD)) {
+          showHeroError('Check-in date cannot be in the past.');
+          return false;
+        }
+        showHeroError('');
+        return true;
+      }
+      var cinMs = parseYMDToUTCms(cin);
+      var coutMs = parseYMDToUTCms(cout);
+      if (cinMs === null || coutMs === null) {
+        showHeroError('Please enter valid check-in and check-out dates.');
+        return false;
+      }
+      if (cin < todayYMD) {
+        showHeroError('Check-in date cannot be in the past.');
+        return false;
+      }
+      if (coutMs <= cinMs) {
+        showHeroError('Check-out date must be after check-in date.');
+        return false;
+      }
+      showHeroError('');
+      return true;
+    }
+
+    checkInInput.addEventListener('input', function() { updateHeroBoundsAndValidate(false); });
+    checkInInput.addEventListener('change', function() { updateHeroBoundsAndValidate(false); });
+    checkOutInput.addEventListener('input', function() { updateHeroBoundsAndValidate(false); });
+    checkOutInput.addEventListener('change', function() { updateHeroBoundsAndValidate(false); });
+
+    updateHeroBoundsAndValidate(false);
+
+    heroForm.addEventListener('submit', function(e) {
+      if (!updateHeroBoundsAndValidate(true)) {
+        e.preventDefault();
+        if (typeof e.stopImmediatePropagation === 'function') {
+          e.stopImmediatePropagation();
+        }
+      }
+    }, true);
+  });
+</script>
 {% endblock %}

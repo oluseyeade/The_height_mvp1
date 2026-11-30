@@ -250,12 +250,12 @@
    -------------------------------------------------------------------------- */
 .cookie-consent-banner {
   position: fixed;
-  bottom: 20px;
-  left: 20px;
-  right: 20px;
-  z-index: 9999;
-  background: rgba(15, 15, 18, 0.95) !important;
+  bottom: 16px;
+  left: 16px;
+  right: 16px;
+  z-index: 1040;
+  background: rgba(15, 15, 18, 0.96) !important;
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.8) !important;
-  max-width: 1200px;
+  max-width: 1120px;
   margin: 0 auto;
 }

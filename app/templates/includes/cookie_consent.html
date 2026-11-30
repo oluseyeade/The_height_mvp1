@@ -1,5 +1,5 @@
 <!-- Privacy-Conscious Cookie & Consent Management Banner -->
-<div id="cookieConsentBanner" class="cookie-consent-banner glass-card border-gold p-4 text-light d-none" role="dialog" aria-label="Privacy & Cookie Consent">
+<div id="cookieConsentBanner" class="cookie-consent-banner glass-card border-gold p-3 p-md-4 text-light d-none" role="dialog" aria-label="Privacy & Cookie Consent">
   <div class="container">
     <div class="row align-items-center g-3">
       <div class="col-lg-7">
@@ -84,6 +84,21 @@
       }
     }
 
+    function syncFloatingWhatsAppOffset() {
+      var banner = document.getElementById('cookieConsentBanner');
+      var isVisible = banner && !banner.classList.contains('d-none');
+      if (isVisible) {
+        document.body.classList.add('cookie-banner-visible');
+        var rect = banner.getBoundingClientRect();
+        var bannerHeight = rect && rect.height ? Math.ceil(rect.height) : 120;
+        var offsetPx = bannerHeight + 32;
+        document.documentElement.style.setProperty('--cookie-banner-offset', offsetPx + 'px');
+      } else {
+        document.body.classList.remove('cookie-banner-visible');
+        document.documentElement.style.removeProperty('--cookie-banner-offset');
+      }
+    }
+
     function applyConsentState(analytics, ads) {
       var state = { analytics: !!analytics, ads: !!ads, timestamp: new Date().toISOString() };
       localStorage.setItem('height_cookie_consent', JSON.stringify(state));
@@ -91,6 +106,7 @@
 
       var banner = document.getElementById('cookieConsentBanner');
       if (banner) banner.classList.add('d-none');
+      syncFloatingWhatsAppOffset();
     }
 
     document.addEventListener('DOMContentLoaded', function() {
@@ -108,6 +124,8 @@
         var banner = document.getElementById('cookieConsentBanner');
         if (banner) banner.classList.remove('d-none');
       }
+      syncFloatingWhatsAppOffset();
+      window.addEventListener('resize', syncFloatingWhatsAppOffset);
 
       var btnAcceptAll = document.getElementById('btnAcceptAllCookies');
       if (btnAcceptAll) {

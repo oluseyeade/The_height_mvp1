@@ -308,7 +308,7 @@ a:hover {
   position: fixed;
   bottom: 1.5rem;
   right: 1.5rem;
-  z-index: 1000;
+  z-index: 1041;
   background-color: #25D366;
   color: #FFFFFF !important;
   width: 50px;
@@ -321,6 +321,17 @@ a:hover {
   box-shadow: 0 4px 15px rgba(37, 211, 102, 0.4);
   transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
   text-decoration: none;
+}
+
+body.cookie-banner-visible .whatsapp-circular-btn {
+  bottom: var(--cookie-banner-offset, 140px);
+}
+
+@media (max-width: 767.98px) {
+  body.cookie-banner-visible .whatsapp-circular-btn {
+    bottom: var(--cookie-banner-offset, 230px);
+    right: 1rem;
+  }
 }
 
 .whatsapp-circular-btn:hover {
@@ -523,7 +534,28 @@ a:hover {
   color: var(--text-light) !important;
 }
 
-#corporate-form .step-counter + div .text-muted {
-  color: var(--text-light) !important;
+#corporate-form .step-counter + div .text-muted,
+.bg-dark .text-muted,
+.feature-box .text-muted,
+.glass-panel .text-muted,
+.stat-card .text-muted,
+#corporate-availability .text-muted,
+#corporate-form .text-muted {
+  color: #D4D7DD !important;
+}
+
+/* High-Contrast Validation & Availability Error Alerts on Dark / Glass Surfaces */
+.glass-card .alert-danger,
+.corporate-alert-danger.alert-danger,
+#corporate-availability .alert-danger {
+  background-color: rgba(132, 32, 41, 0.92) !important;
+  border: 1px solid #ea868f !important;
+  color: #FFFFFF !important;
+}
+
+.glass-card .alert-danger i,
+.corporate-alert-danger.alert-danger i,
+#corporate-availability .alert-danger i {
+  color: #ffdce0 !important;
 }
 

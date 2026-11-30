@@ -203,7 +203,7 @@
       </form>
 
       {% if availability_error %}
-        <div class="alert alert-danger mt-3 mb-0 small">
+        <div class="alert alert-danger corporate-alert-danger mt-3 mb-0 small fw-semibold" role="alert">
           <i class="fas fa-exclamation-triangle me-2"></i> {{ availability_error }}
         </div>
       {% elif availability_results is not none %}

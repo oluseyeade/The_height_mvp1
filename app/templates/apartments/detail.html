@@ -336,7 +336,7 @@
       </div>
       <div class="text-lg-end mt-3 mt-lg-0">
         <span class="text-gold fw-bold display-6 font-serif">₦{{ "{:,.2f}".format(apartment.price_per_night) }}</span>
-        <span class="small text-muted font-sans d-block">/ night (Exclusive of caution deposit)</span>
+        <span class="small text-light opacity-75 font-sans d-block">/ night (+ ₦{{ "{:,.2f}".format(mandatory_caution_fee|default(50000.0, true)) }} refundable caution fee)</span>
       </div>
     </div>
 
@@ -444,25 +444,48 @@
       <div class="col-lg-8">
         {% if apartment.status == 'available' %}
           <div class="glass-card p-5 border-gold shadow-lg">
+            {% set caution_val = (mandatory_caution_fee|default(50000.0, true))|float %}
+            {% set has_active_referral = (
+              (booking_session and booking_session.discount and booking_session.discount > 0)
+              or (
+                session.get('referral_code')
+                and not (
+                  current_user.is_authenticated
+                  and current_user.role == 'agent'
+                  and current_user.agent_profile
+                  and session.get('referral_code') == current_user.agent_profile.agent_code
+                )
+              )
+            ) %}
+            {% set referral_rate_val = 0.03 if has_active_referral else 0.0 %}
+            {% set gross_init = (booking_session.subtotal if booking_session and booking_session.subtotal is not none else (booking_session.total + (booking_session.discount or 0) if booking_session else 0.0))|float %}
+            {% set discount_init = (booking_session.discount or 0.0)|float if booking_session else 0.0 %}
+            {% set apt_net_init = (booking_session.total if booking_session and booking_session.total is not none else 0.0)|float %}
+            {% set total_payable_init = (apt_net_init + caution_val) if booking_session else 0.0 %}
+
             <div class="text-center mb-4">
               <span class="text-gold fw-bold text-uppercase tracking-wider">Direct Reservation</span>
               <h3 class="fw-bold text-white font-serif mt-1">Proceed to Book This Suite</h3>
-              <p class="small text-muted">Refundable <strong class="text-gold">₦50,000.00</strong> Caution Fee required before check-in (paid separately via bank transfer).</p>
+              <p class="small text-light opacity-75">Includes a mandatory refundable <strong class="text-gold">₦{{ "{:,.2f}".format(caution_val) }}</strong> Caution Fee collected with your booking total.</p>
             </div>
 
             <form action="{{ url_for('bookings.create', apartment_id=apartment.apartment_id) }}" method="POST" id="bookingForm">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
-              <div class="row g-3 mb-3">
+              <div class="row g-3 mb-2">
                 <div class="col-md-6">
-                  <label class="form-label small text-gold fw-bold">Check-In Date *</label>
+                  <label class="form-label small text-gold fw-bold" for="check_in_input">Check-In Date *</label>
                   <input type="date" name="check_in" id="check_in_input" class="form-control bg-dark text-white border-secondary" value="{{ booking_session.check_in if booking_session else '' }}" required>
                 </div>
 
                 <div class="col-md-6">
-                  <label class="form-label small text-gold fw-bold">Check-Out Date *</label>
+                  <label class="form-label small text-gold fw-bold" for="check_out_input">Check-Out Date *</label>
                   <input type="date" name="check_out" id="check_out_input" class="form-control bg-dark text-white border-secondary" value="{{ booking_session.check_out if booking_session else '' }}" required>
                 </div>
+              </div>
+
+              <div id="bookingDateError" class="alert alert-danger py-2 px-3 small mb-3 d-none" role="alert">
+                <i class="fas fa-exclamation-triangle me-2"></i><span id="bookingDateErrorText"></span>
               </div>
 
               <div class="row g-3 mb-3">
@@ -503,43 +526,56 @@
               <!-- Refundable Caution Fee Notice Box -->
               <div class="p-3 bg-dark border border-gold rounded-3 mb-3">
                 <h6 class="text-gold fw-bold font-serif mb-1"><i class="fas fa-shield-alt me-1"></i> Refundable Caution Fee Notice</h6>
-                <p class="small text-light opacity-90 mb-2">A Refundable ₦50,000 Caution Fee is required before check-in.</p>
-                <ul class="small text-muted mb-0 ps-3">
-                  <li>This fee is separate from your apartment payment.</li>
-                  <li>It is not included in your booking total.</li>
-                  <li>It must be paid by bank transfer only.</li>
-                  <li>The fee is refundable after checkout, subject to inspection of the apartment and terms compliance.</li>
+                <p class="small text-light mb-2">A mandatory refundable ₦{{ "{:,.2f}".format(caution_val) }} Caution Fee is collected together with your booking payment.</p>
+                <ul class="small text-light opacity-90 mb-0 ps-3">
+                  <li>This fee is itemized separately from your accommodation fee and included in your total booking payment.</li>
+                  <li>Agent referral discounts apply strictly to accommodation fees and do not discount the caution fee.</li>
+                  <li>The caution fee is refundable after checkout, subject to inspection of the apartment and terms compliance.</li>
                 </ul>
               </div>
 
-              <div class="p-4 bg-dark border border-secondary rounded-3 mb-4">
-                <div class="d-flex justify-content-between small text-muted mb-2">
+              <div class="p-4 bg-dark border border-secondary rounded-3 mb-4" id="bookingPriceBreakdown"
+                   data-nightly-rate="{{ apartment.price_per_night|float }}"
+                   data-caution-fee="{{ caution_val|float }}"
+                   data-referral-rate="{{ referral_rate_val }}">
+                <div class="d-flex justify-content-between small text-light opacity-75 mb-2">
                   <span>Rate per Night:</span>
-                  <span class="text-white fw-bold">₦{{ "{:,.2f}".format(apartment.price_per_night) }}</span>
+                  <span class="text-white fw-bold" id="calcRatePerNight">₦{{ "{:,.2f}".format(apartment.price_per_night) }}</span>
                 </div>
-                {% if booking_session %}
-                  <div class="d-flex justify-content-between small text-muted mb-2">
-                    <span>Duration:</span>
-                    <span class="text-white fw-bold">{{ booking_session.number_of_nights }} Night(s)</span>
-                  </div>
-                  {% if booking_session.discount and booking_session.discount > 0 %}
-                    <div class="d-flex justify-content-between small text-success mb-2">
-                      <span>Agent Referral Discount (3%):</span>
-                      <span class="fw-bold">-₦{{ "{:,.2f}".format(booking_session.discount) }}</span>
-                    </div>
-                  {% endif %}
-                  <div class="d-flex justify-content-between small text-muted mb-2">
-                    <span>Apartment Total:</span>
-                    <span class="text-white fw-bold">₦{{ "{:,.2f}".format(booking_session.total) }}</span>
-                  </div>
-                  <div class="d-flex justify-content-between small text-gold mb-2">
-                    <span>Refundable Caution Fee:</span>
-                    <span class="fw-bold">₦50,000.00 <span class="text-muted fw-normal font-sans">(Pay separately by bank transfer)</span></span>
-                  </div>
-                {% endif %}
+                <div class="d-flex justify-content-between small text-light opacity-75 mb-2">
+                  <span>Nights:</span>
+                  <span class="text-white fw-bold" id="calcDuration">
+                    {% if booking_session %}{{ booking_session.number_of_nights }} Night{{ '' if booking_session.number_of_nights == 1 else 's' }}{% else %}Select dates{% endif %}
+                  </span>
+                </div>
+                <div class="d-flex justify-content-between small text-light opacity-75 mb-2">
+                  <span>Accommodation Subtotal:</span>
+                  <span class="text-white fw-bold" id="calcAccommodationSubtotal">
+                    {% if booking_session %}₦{{ "{:,.2f}".format(gross_init) }}{% else %}—{% endif %}
+                  </span>
+                </div>
+                <div class="d-flex justify-content-between small text-success mb-2 {% if not (booking_session and discount_init > 0) %}d-none{% endif %}" id="calcDiscountRow">
+                  <span>Agent Referral Discount (3%):</span>
+                  <span class="fw-bold" id="calcDiscountAmount">-₦{{ "{:,.2f}".format(discount_init) }}</span>
+                </div>
+                <div class="d-flex justify-content-between small text-light opacity-75 mb-2">
+                  <span>Accommodation Net Total:</span>
+                  <span class="text-white fw-bold" id="calcApartmentTotal">
+                    {% if booking_session %}₦{{ "{:,.2f}".format(apt_net_init) }}{% else %}—{% endif %}
+                  </span>
+                </div>
+                <div class="d-flex justify-content-between small text-gold mb-2">
+                  <span>Refundable Caution Fee:</span>
+                  <span class="fw-bold">
+                    <span id="calcCautionFee">₦{{ "{:,.2f}".format(caution_val) }}</span>
+                    <span class="text-light opacity-75 fw-normal font-sans">(Included in total; refundable after checkout)</span>
+                  </span>
+                </div>
                 <div class="d-flex justify-content-between text-gold font-monospace fs-5 fw-bold pt-2 border-top border-secondary">
-                  <span>Total Payable Online:</span>
-                  <span>₦{{ "{:,.2f}".format(booking_session.total) if booking_session else "{:,.2f}".format(apartment.price_per_night) }}</span>
+                  <span>Total Booking Payment:</span>
+                  <span id="calcTotalPayable">
+                    {% if booking_session %}₦{{ "{:,.2f}".format(total_payable_init) }}{% else %}Select dates{% endif %}
+                  </span>
                 </div>
               </div>
 
@@ -715,17 +751,223 @@
   document.addEventListener('DOMContentLoaded', function() {
     const bookingForm = document.getElementById('bookingForm');
     const submitBtn = document.getElementById('submitBookingBtn');
-    
+    const checkInInput = document.getElementById('check_in_input');
+    const checkOutInput = document.getElementById('check_out_input');
+    const dateErrorBox = document.getElementById('bookingDateError');
+    const dateErrorText = document.getElementById('bookingDateErrorText');
+    const breakdownEl = document.getElementById('bookingPriceBreakdown');
+
+    function pad2(n) {
+      return n < 10 ? '0' + n : String(n);
+    }
+
+    function getLocalTodayYMD() {
+      var now = new Date();
+      return now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(now.getDate());
+    }
+
+    function parseYMDToUTCms(ymd) {
+      if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
+      var parts = ymd.split('-');
+      var y = parseInt(parts[0], 10);
+      var m = parseInt(parts[1], 10);
+      var d = parseInt(parts[2], 10);
+      var ms = Date.UTC(y, m - 1, d);
+      var check = new Date(ms);
+      if (check.getUTCFullYear() !== y || check.getUTCMonth() !== (m - 1) || check.getUTCDate() !== d) {
+        return null;
+      }
+      return ms;
+    }
+
+    function addDaysYMD(ymd, days) {
+      var ms = parseYMDToUTCms(ymd);
+      if (ms === null) return '';
+      var dt = new Date(ms + days * 86400000);
+      return dt.getUTCFullYear() + '-' + pad2(dt.getUTCMonth() + 1) + '-' + pad2(dt.getUTCDate());
+    }
+
+    function round2(val) {
+      return Math.round((val + Number.EPSILON) * 100) / 100;
+    }
+
+    function formatNaira(amount) {
+      return '₦' + Number(amount).toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      });
+    }
+
+    function showDateError(msg) {
+      if (!dateErrorBox || !dateErrorText) return;
+      if (msg) {
+        dateErrorText.textContent = msg;
+        dateErrorBox.classList.remove('d-none');
+      } else {
+        dateErrorText.textContent = '';
+        dateErrorBox.classList.add('d-none');
+      }
+    }
+
+    function updateCheckOutMin() {
+      if (!checkOutInput) return;
+      var todayYMD = getLocalTodayYMD();
+      var cinVal = checkInInput ? (checkInInput.value || '').trim() : '';
+      var baseYMD = (parseYMDToUTCms(cinVal) !== null && cinVal >= todayYMD) ? cinVal : todayYMD;
+      var minOut = addDaysYMD(baseYMD, 1);
+      if (minOut) {
+        checkOutInput.min = minOut;
+      }
+    }
+
+    function resetPriceSummary(cautionFee) {
+      var durEl = document.getElementById('calcDuration');
+      var subEl = document.getElementById('calcAccommodationSubtotal');
+      var discRow = document.getElementById('calcDiscountRow');
+      var aptEl = document.getElementById('calcApartmentTotal');
+      var cautionEl = document.getElementById('calcCautionFee');
+      var totalEl = document.getElementById('calcTotalPayable');
+      if (durEl) durEl.textContent = 'Select dates';
+      if (subEl) subEl.textContent = '—';
+      if (discRow) discRow.classList.add('d-none');
+      if (aptEl) aptEl.textContent = '—';
+      if (cautionEl) cautionEl.textContent = formatNaira(cautionFee);
+      if (totalEl) totalEl.textContent = 'Select dates';
+    }
+
+    function validateAndRecalculate(requireBothDates) {
+      var nightlyRate = breakdownEl ? (parseFloat(breakdownEl.getAttribute('data-nightly-rate')) || 0) : 0;
+      var cautionFee = breakdownEl ? (parseFloat(breakdownEl.getAttribute('data-caution-fee')) || 50000) : 50000;
+      var referralRate = breakdownEl ? (parseFloat(breakdownEl.getAttribute('data-referral-rate')) || 0) : 0;
+      var todayYMD = getLocalTodayYMD();
+
+      if (checkInInput) {
+        checkInInput.min = todayYMD;
+      }
+      updateCheckOutMin();
+
+      var cinVal = checkInInput ? (checkInInput.value || '').trim() : '';
+      var coutVal = checkOutInput ? (checkOutInput.value || '').trim() : '';
+
+      if (!cinVal && !coutVal) {
+        resetPriceSummary(cautionFee);
+        if (requireBothDates) {
+          showDateError('Please select both check-in and check-out dates.');
+          return false;
+        }
+        showDateError('');
+        return true;
+      }
+
+      if (!cinVal || !coutVal) {
+        resetPriceSummary(cautionFee);
+        if (requireBothDates) {
+          showDateError('Please select both check-in and check-out dates.');
+          return false;
+        }
+        if (cinVal) {
+          var cinOnlyMs = parseYMDToUTCms(cinVal);
+          if (cinOnlyMs === null || cinVal < todayYMD) {
+            showDateError('Check-in date cannot be in the past.');
+            return false;
+          }
+        }
+        showDateError('');
+        return false;
+      }
+
+      var cinMs = parseYMDToUTCms(cinVal);
+      var coutMs = parseYMDToUTCms(coutVal);
+      if (cinMs === null || coutMs === null) {
+        resetPriceSummary(cautionFee);
+        showDateError('Please enter valid check-in and check-out dates.');
+        return false;
+      }
+
+      if (cinVal < todayYMD) {
+        resetPriceSummary(cautionFee);
+        showDateError('Check-in date cannot be in the past.');
+        return false;
+      }
+
+      if (coutMs <= cinMs) {
+        resetPriceSummary(cautionFee);
+        showDateError('Check-out date must be after check-in date.');
+        return false;
+      }
+
+      var nights = Math.round((coutMs - cinMs) / 86400000);
+      if (nights < 1) {
+        resetPriceSummary(cautionFee);
+        showDateError('Minimum stay is 1 night.');
+        return false;
+      }
+
+      showDateError('');
+
+      var gross = round2(nights * nightlyRate);
+      var discount = referralRate > 0 ? round2(gross * referralRate) : 0;
+      var aptNet = round2(gross - discount);
+      var grandTotal = round2(aptNet + cautionFee);
+
+      var durEl = document.getElementById('calcDuration');
+      var subEl = document.getElementById('calcAccommodationSubtotal');
+      var discRow = document.getElementById('calcDiscountRow');
+      var discEl = document.getElementById('calcDiscountAmount');
+      var aptEl = document.getElementById('calcApartmentTotal');
+      var cautionEl = document.getElementById('calcCautionFee');
+      var totalEl = document.getElementById('calcTotalPayable');
+
+      if (durEl) durEl.textContent = nights + ' Night' + (nights === 1 ? '' : 's');
+      if (subEl) subEl.textContent = formatNaira(gross);
+      if (discRow && discEl) {
+        if (discount > 0) {
+          discEl.textContent = '-' + formatNaira(discount);
+          discRow.classList.remove('d-none');
+        } else {
+          discRow.classList.add('d-none');
+        }
+      }
+      if (aptEl) aptEl.textContent = formatNaira(aptNet);
+      if (cautionEl) cautionEl.textContent = formatNaira(cautionFee);
+      if (totalEl) totalEl.textContent = formatNaira(grandTotal);
+
+      return true;
+    }
+
+    if (checkInInput) {
+      checkInInput.addEventListener('input', function() { validateAndRecalculate(false); });
+      checkInInput.addEventListener('change', function() { validateAndRecalculate(false); });
+    }
+    if (checkOutInput) {
+      checkOutInput.addEventListener('input', function() { validateAndRecalculate(false); });
+      checkOutInput.addEventListener('change', function() { validateAndRecalculate(false); });
+    }
+
+    validateAndRecalculate(false);
+
     if (bookingForm && submitBtn) {
-      bookingForm.addEventListener('submit', function() {
+      // Capture-phase validation blocks base.html loading overlay & button lock when dates are invalid
+      bookingForm.addEventListener('submit', function(e) {
+        if (!validateAndRecalculate(true)) {
+          e.preventDefault();
+          if (typeof e.stopImmediatePropagation === 'function') {
+            e.stopImmediatePropagation();
+          }
+          if (dateErrorBox && typeof dateErrorBox.scrollIntoView === 'function') {
+            dateErrorBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+          return;
+        }
         submitBtn.disabled = true;
         submitBtn.classList.add('disabled');
         submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i> Proceeding to Payment...';
-      });
+      }, true);
     }
 
     var calendarEl = document.getElementById('availabilityCalendar');
     if (calendarEl && typeof FullCalendar !== 'undefined') {
+      var todayStr = getLocalTodayYMD();
       var calendar = new FullCalendar.Calendar(calendarEl, {
         initialView: 'dayGridMonth',
         headerToolbar: {
@@ -733,10 +975,23 @@
           center: 'title',
           right: 'dayGridMonth'
         },
+        validRange: {
+          start: todayStr
+        },
         selectable: true,
+        selectAllow: function(selectInfo) {
+          return selectInfo.startStr >= getLocalTodayYMD() && selectInfo.endStr > selectInfo.startStr;
+        },
         select: function(info) {
-          document.getElementById('check_in_input').value = info.startStr;
-          document.getElementById('check_out_input').value = info.endStr;
+          var currentToday = getLocalTodayYMD();
+          if (info.startStr < currentToday || info.endStr <= info.startStr) {
+            showDateError('Please select a check-in date from today onward and a check-out date after check-in.');
+            calendar.unselect();
+            return;
+          }
+          if (checkInInput) checkInInput.value = info.startStr;
+          if (checkOutInput) checkOutInput.value = info.endStr;
+          validateAndRecalculate(false);
         }
       });
       calendar.render();

@@ -56,7 +56,8 @@ def init_apartment_routes(app):
             'apartments/detail.html',
             apartment=apartment,
             published_images=published_images,
-            available_units_count=avail_count
+            available_units_count=avail_count,
+            mandatory_caution_fee=BookingService.resolve_mandatory_caution_fee()
         )
 
     @app.route('/apartments/images/<int:image_id>', methods=['GET'], endpoint='apartments.serve_image')
