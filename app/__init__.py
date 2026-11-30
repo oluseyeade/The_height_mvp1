@@ -8,16 +8,23 @@ _startup_audit_logged = False
 
 
 def _is_cli_execution():
-    """Returns True when invoked via Flask CLI (e.g. Railway preDeployCommand 'flask db upgrade')."""
+    """Returns True when invoked via Flask CLI (e.g. Railway preDeployCommand 'python -m flask db upgrade')."""
     if os.getenv("FLASK_CLI_MODE") == "1":
         return True
     argv = [str(a).lower() for a in (sys.argv or [])]
     if not argv:
         return False
-    prog = os.path.basename(argv[0])
-    if prog in ('flask', 'flask.exe') or ('-m' in argv and 'flask' in argv):
+    raw_prog = argv[0].replace('\\', '/')
+    prog = os.path.basename(raw_prog)
+    parent_dir = os.path.basename(os.path.dirname(raw_prog))
+    is_flask_entrypoint = (
+        prog in ('flask', 'flask.exe')
+        or (prog == '__main__.py' and parent_dir == 'flask')
+        or ('-m' in argv and 'flask' in argv)
+    )
+    if is_flask_entrypoint:
         cli_verbs = {'db', 'init-db', 'seed-db', 'expire-stale-bookings', 'routes', 'shell'}
-        if any(v in argv for v in cli_verbs):
+        if any(v in argv[1:] for v in cli_verbs):
             return True
     return False
 

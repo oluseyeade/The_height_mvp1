@@ -1248,6 +1248,84 @@ class RoomGalleryManagementTestCase(unittest.TestCase):
                         self.assertIs(cli_app.config['REQUIRE_PERSISTENT_MEDIA_VOLUME'], False)
                         self.assertEqual(cli_app.config['FLASK_ENV'], 'production')
 
+    def test_11_migration_cli_detection_entrypoint_and_root_guard(self):
+        from app import _is_cli_execution
+        from config import ProductionConfig
+
+        iso_db_uri = self.app.config['SQLALCHEMY_DATABASE_URI']
+
+        # 1. Real Python `python -m flask ...` sys.argv structure (POSIX & Windows)
+        for cli_argv in (
+            ['/usr/local/lib/python3.12/site-packages/flask/__main__.py', 'db', 'upgrade'],
+            ['C:\\venv\\Lib\\site-packages\\flask\\__main__.py', 'db', 'upgrade'],
+            ['/usr/local/bin/flask', 'db', 'upgrade'],
+            ['C:\\venv\\Scripts\\flask.exe', 'init-db'],
+            ['python', '-m', 'flask', 'db', 'upgrade'],
+            ['/usr/local/lib/python3.12/site-packages/flask/__main__.py', 'expire-stale-bookings'],
+        ):
+            with patch.object(sys, 'argv', cli_argv):
+                self.assertTrue(_is_cli_execution(), f"Expected CLI detection for {cli_argv}")
+
+        # 2. Non-CLI & web-server invocations MUST NOT be misclassified as CLI
+        for non_cli_argv in (
+            ['gunicorn', '--config', 'gunicorn.conf.py', 'app:create_app()'],
+            ['/usr/local/lib/python3.12/site-packages/flask/__main__.py', 'run'],
+            ['/usr/local/bin/flask', 'run', '--host=0.0.0.0'],
+            ['/usr/local/lib/python3.12/site-packages/otherpkg/__main__.py', 'db', 'upgrade'],
+            ['/app/db/wsgi.py'],
+        ):
+            with patch.object(sys, 'argv', non_cli_argv):
+                self.assertFalse(_is_cli_execution(), f"Must NOT classify {non_cli_argv} as CLI")
+
+        # 3. Root web-runtime execution remains strictly blocked (both local & S3)
+        base_railway_env = {
+            'RAILWAY_ENVIRONMENT': 'production',
+            'SECRET_KEY': 'unit-test-secret-key',
+            'DATABASE_URL': iso_db_uri,
+            'STORAGE_BACKEND': 's3',
+        }
+        with patch.dict(os.environ, base_railway_env, clear=False):
+            with patch.object(sys, 'argv', ['gunicorn', '--config', 'gunicorn.conf.py', 'app:create_app()']):
+                with patch.object(os, 'geteuid', create=True, return_value=0):
+                    with patch.object(ProductionConfig, 'SQLALCHEMY_ENGINE_OPTIONS', {}):
+                        with self.assertRaises(RuntimeError) as root_ctx:
+                            create_app('production')
+                        self.assertIn('root', str(root_ctx.exception).lower())
+
+            # 4. Non-root web-runtime execution (UID 10001) remains permitted
+            with patch.object(sys, 'argv', ['gunicorn', '--config', 'gunicorn.conf.py', 'app:create_app()']):
+                with patch.object(os, 'geteuid', create=True, return_value=10001):
+                    with patch.object(ProductionConfig, 'SQLALCHEMY_ENGINE_OPTIONS', {}):
+                        with patch.object(ApartmentService, 'verify_persistent_media_storage', return_value=(True, 'ready')) as mock_probe:
+                            web_app = create_app('production')
+                            self.assertIs(web_app.config['IS_CLI_EXECUTION'], False)
+                            self.assertEqual(mock_probe.call_count, 1)
+
+            # 5. Real `python -m flask db upgrade` argv skips startup S3 probe & works as UID 10001 or 0
+            for uid_val in (10001, 0):
+                with patch.object(sys, 'argv', ['/usr/local/lib/python3.12/site-packages/flask/__main__.py', 'db', 'upgrade']):
+                    with patch.object(os, 'geteuid', create=True, return_value=uid_val):
+                        with patch.object(ProductionConfig, 'SQLALCHEMY_ENGINE_OPTIONS', {}):
+                            with patch.object(ApartmentService, 'verify_persistent_media_storage') as mock_cli_probe:
+                                cli_app = create_app('production')
+                                self.assertIs(cli_app.config['IS_CLI_EXECUTION'], True)
+                                self.assertIs(cli_app.config['REQUIRE_PERSISTENT_MEDIA_VOLUME'], False)
+                                self.assertEqual(mock_cli_probe.call_count, 0)
+
+        # 6. railway.toml preDeployCommand is a string wrapping migration with docker-entrypoint.sh & entrypoint drops to 10001:10001
+        import tomllib
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+        with open(os.path.join(repo_root, 'railway.toml'), 'rb') as toml_fh:
+            railway_cfg = tomllib.load(toml_fh)
+        pre_deploy = railway_cfg.get('deploy', {}).get('preDeployCommand')
+        self.assertIsInstance(pre_deploy, str)
+        self.assertEqual(
+            pre_deploy,
+            '/usr/local/bin/docker-entrypoint.sh python -m flask db upgrade',
+        )
+        entrypoint_txt = open(os.path.join(repo_root, 'docker-entrypoint.sh'), encoding='utf-8').read()
+        self.assertIn('exec gosu 10001:10001 "$@"', entrypoint_txt)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -7,7 +7,7 @@ builder = "DOCKERFILE"
 dockerfilePath = "Dockerfile"
 
 [deploy]
-preDeployCommand = ["python -m flask db upgrade"]
+preDeployCommand = "/usr/local/bin/docker-entrypoint.sh python -m flask db upgrade"
 startCommand = "/usr/local/bin/docker-entrypoint.sh gunicorn --config gunicorn.conf.py \"app:create_app()\""
 healthcheckPath = "/health"
 healthcheckTimeout = 15
