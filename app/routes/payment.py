@@ -1,5 +1,7 @@
 import hmac
 import hashlib
+import re
+import time
 from flask import request, jsonify, redirect, url_for, flash, current_app, Response
 from flask_login import current_user
 from app.decorators import (
@@ -17,6 +19,131 @@ from app.models import Booking, Payment
 from app.services import ApartmentService, PaymentService, AuditService
 
 payment_service = PaymentService()
+_PAYSTACK_WEBHOOK_TOLERANCE_SECONDS = 300
+_PAYSTACK_TS_RE = re.compile(r'^(?:0|[1-9]\d{0,11})$')
+_PAYSTACK_V1_KEY_ID_RE = re.compile(r'^whk_[A-Za-z0-9_-]+$')
+_PAYSTACK_V1_SIG_RE = re.compile(r'^[0-9a-fA-F]{128}$')
+
+
+def _parse_paystack_signature_header(header_value):
+    """
+    Parses Paystack's 'Paystack-Signature' header ('t=UNIX_TS,v1=KEY_ID:HEX_SIG,...').
+    Returns (timestamp_str, timestamp_int, v1_hex_signatures) or (None, None, []) if malformed.
+    """
+    raw_header = str(header_value or '').strip()
+    if not raw_header or len(raw_header) > 8192 or not raw_header.isascii():
+        return None, None, []
+
+    timestamp_str = None
+    timestamp_int = None
+    v1_signatures = []
+
+    for part in raw_header.split(','):
+        segment = part.strip()
+        if not segment or '=' not in segment:
+            return None, None, []
+        key, value = segment.split('=', 1)
+        key = key.strip()
+        value = value.strip()
+        if not key or not value:
+            return None, None, []
+
+        if key == 't':
+            if timestamp_str is not None or not _PAYSTACK_TS_RE.fullmatch(value):
+                return None, None, []
+            timestamp_str = value
+            timestamp_int = int(value)
+        elif key == 'v1':
+            if ':' not in value:
+                return None, None, []
+            key_id, sig_hex = value.split(':', 1)
+            key_id = key_id.strip()
+            sig_hex = sig_hex.strip()
+            if not _PAYSTACK_V1_KEY_ID_RE.fullmatch(key_id) or not _PAYSTACK_V1_SIG_RE.fullmatch(sig_hex):
+                return None, None, []
+            v1_signatures.append(sig_hex.lower())
+
+    if timestamp_str is None or timestamp_int is None or not v1_signatures:
+        return None, None, []
+
+    return timestamp_str, timestamp_int, v1_signatures
+
+
+def _compute_webhook_hmac_hex(secret, payload_bytes):
+    try:
+        return hmac.new(secret.encode('utf-8'), payload_bytes, hashlib.sha512).hexdigest().lower(), None
+    except Exception:
+        current_app.logger.exception("Paystack webhook rejected: HMAC signature computation failed.")
+        return None, (jsonify({'status': 'error', 'message': 'Webhook signature verification failed.'}), 500)
+
+
+def _verify_paystack_webhook_request():
+    """
+    Verifies incoming Paystack webhook authenticity using strict header precedence:
+      1. If 'Paystack-Signature' is present, verifies exclusively with PAYSTACK_WEBHOOK_SECRET
+         over '<timestamp>.<raw_body>' with +/-300s timestamp tolerance (never falls back to legacy).
+      2. Only when 'Paystack-Signature' is completely absent, falls back to legacy
+         'X-Paystack-Signature' verified with PAYSTACK_SECRET_KEY over '<raw_body>'.
+    Returns None when authentic, or a (Response, status_code) failure tuple.
+    """
+    raw_body = request.get_data(cache=True)
+
+    if 'Paystack-Signature' in request.headers:
+        webhook_secret = (current_app.config.get('PAYSTACK_WEBHOOK_SECRET') or '').strip()
+        if not webhook_secret:
+            current_app.logger.error("Paystack webhook rejected: PAYSTACK_WEBHOOK_SECRET is not configured.")
+            return jsonify({'status': 'error', 'message': 'Webhook authentication is not configured.'}), 500
+
+        header_value = request.headers.get('Paystack-Signature')
+        timestamp_str, timestamp_int, v1_signatures = _parse_paystack_signature_header(header_value)
+        if timestamp_str is None or not v1_signatures:
+            current_app.logger.warning("Paystack webhook rejected: Malformed Paystack-Signature header.")
+            return jsonify({'status': 'error', 'message': 'Invalid webhook signature.'}), 401
+
+        now_ts = int(time.time())
+        if abs(now_ts - timestamp_int) > _PAYSTACK_WEBHOOK_TOLERANCE_SECONDS:
+            current_app.logger.warning("Paystack webhook rejected: Expired or out-of-window Paystack-Signature timestamp.")
+            return jsonify({'status': 'error', 'message': 'Invalid webhook signature.'}), 401
+
+        signed_payload = f"{timestamp_str}.".encode('ascii') + raw_body
+        computed_hmac, err_resp = _compute_webhook_hmac_hex(webhook_secret, signed_payload)
+        if err_resp is not None:
+            return err_resp
+
+        matched = False
+        for candidate_sig in v1_signatures:
+            if hmac.compare_digest(computed_hmac, candidate_sig):
+                matched = True
+
+        if not matched:
+            current_app.logger.warning("Paystack webhook rejected: Invalid Paystack-Signature.")
+            return jsonify({'status': 'error', 'message': 'Invalid webhook signature.'}), 401
+
+        return None
+
+    secret_key = (current_app.config.get('PAYSTACK_SECRET_KEY') or '').strip()
+    if not secret_key:
+        current_app.logger.error("Paystack webhook rejected: PAYSTACK_SECRET_KEY is not configured.")
+        return jsonify({'status': 'error', 'message': 'Webhook authentication is not configured.'}), 500
+
+    paystack_signature = (request.headers.get('X-Paystack-Signature') or '').strip()
+    if not paystack_signature:
+        current_app.logger.warning("Paystack webhook rejected: Missing X-Paystack-Signature header.")
+        return jsonify({'status': 'error', 'message': 'Missing webhook signature.'}), 401
+
+    if not paystack_signature.isascii():
+        current_app.logger.warning("Paystack webhook rejected: Invalid X-Paystack-Signature.")
+        return jsonify({'status': 'error', 'message': 'Invalid webhook signature.'}), 401
+
+    computed_hmac, err_resp = _compute_webhook_hmac_hex(secret_key, raw_body)
+    if err_resp is not None:
+        return err_resp
+
+    if not hmac.compare_digest(computed_hmac, paystack_signature.lower()):
+        current_app.logger.warning("Paystack webhook rejected: Invalid X-Paystack-Signature.")
+        return jsonify({'status': 'error', 'message': 'Invalid webhook signature.'}), 401
+
+    return None
 
 def init_payment_routes(app):
     @app.route('/payments/paystack/initialize/<booking_ref>', methods=['POST'], endpoint='payments.paystack_initialize')
@@ -221,30 +348,9 @@ def init_payment_routes(app):
     @app.route('/payments/webhook/paystack', methods=['POST'], endpoint='payments.paystack_webhook')
     @csrf.exempt
     def paystack_webhook():
-        secret_key = (current_app.config.get('PAYSTACK_SECRET_KEY') or '').strip()
-        if not secret_key:
-            current_app.logger.error("Paystack webhook rejected: PAYSTACK_SECRET_KEY is not configured.")
-            return jsonify({'status': 'error', 'message': 'Webhook authentication is not configured.'}), 500
-
-        paystack_signature = (request.headers.get('X-Paystack-Signature') or '').strip()
-        if not paystack_signature:
-            current_app.logger.warning("Paystack webhook rejected: Missing X-Paystack-Signature header.")
-            return jsonify({'status': 'error', 'message': 'Missing webhook signature.'}), 401
-
-        raw_body = request.get_data(cache=True)
-        try:
-            computed_hmac = hmac.new(
-                secret_key.encode('utf-8'),
-                raw_body,
-                hashlib.sha512
-            ).hexdigest()
-        except Exception:
-            current_app.logger.exception("Paystack webhook rejected: HMAC signature computation failed.")
-            return jsonify({'status': 'error', 'message': 'Webhook signature verification failed.'}), 500
-
-        if not hmac.compare_digest(computed_hmac.lower(), paystack_signature.lower()):
-            current_app.logger.warning("Paystack webhook rejected: Invalid X-Paystack-Signature.")
-            return jsonify({'status': 'error', 'message': 'Invalid webhook signature.'}), 401
+        auth_error = _verify_paystack_webhook_request()
+        if auth_error is not None:
+            return auth_error
 
         data = request.get_json(silent=True)
         if not isinstance(data, dict):

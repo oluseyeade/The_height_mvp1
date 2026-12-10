@@ -24,6 +24,8 @@ from tests.conftest import clean_test_db, seed_test_apartment
 
 class Phase1PaymentWebhookSecurityTestCase(unittest.TestCase):
     TEST_SECRET = 'sk_test_phase1_webhook_secret_key_123456'
+    TEST_WEBHOOK_SECRET = 'whsec_test_phase1_signing_secret_95b0'
+    FIXED_NOW_TS = 1760270400
 
     def setUp(self):
         self.app = create_app('testing')
@@ -51,6 +53,28 @@ class Phase1PaymentWebhookSecurityTestCase(unittest.TestCase):
     def _sign_payload(self, raw_bytes, secret=None):
         key = (self.TEST_SECRET if secret is None else secret).encode('utf-8')
         return hmac.new(key, raw_bytes, hashlib.sha512).hexdigest()
+
+    def _sign_modern_header(self, raw_bytes, timestamp=None, secret=None, key_id='whk_primary01'):
+        ts = self.FIXED_NOW_TS if timestamp is None else timestamp
+        sec = self.TEST_WEBHOOK_SECRET if secret is None else secret
+        signed_payload = f"{ts}.".encode('ascii') + raw_bytes
+        digest = hmac.new(sec.encode('utf-8'), signed_payload, hashlib.sha512).hexdigest()
+        return f"t={ts},v1={key_id}:{digest}"
+
+    def _mock_verify_success(self, reference, expected_kobo):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.headers = {'content-type': 'application/json'}
+        mock_resp.json.return_value = {
+            'status': True,
+            'data': {
+                'status': 'success',
+                'reference': reference,
+                'amount': expected_kobo,
+                'currency': 'NGN'
+            }
+        }
+        return mock_resp
 
     def _create_pending_booking_and_payment(self, day_offset=5, tx_ref='PAY-THA-TEST0001'):
         apt = Apartment.query.first()
@@ -851,6 +875,384 @@ class Phase1PaymentWebhookSecurityTestCase(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         mock_get.assert_not_called()
         self.assertEqual(Booking.query.get(booking.booking_id).status, 'checked_out')
+
+    # ------------------------------------------------------------------
+    # 5. Modern Paystack-Signature (whsec_) & Dual-Mode Precedence Tests
+    # ------------------------------------------------------------------
+
+    @patch('app.routes.payment.time.time', return_value=1760270400.0)
+    @patch('app.services.requests.get')
+    def test_modern_paystack_signature_valid_whsec_accepted_and_confirms(self, mock_get, _mock_time):
+        self.app.config['PAYSTACK_WEBHOOK_SECRET'] = self.TEST_WEBHOOK_SECRET
+        booking, payment, expected_kobo = self._create_pending_booking_and_payment(
+            day_offset=78, tx_ref='PAY-THA-NEWWH01'
+        )
+        mock_get.return_value = self._mock_verify_success('PAY-THA-NEWWH01', expected_kobo)
+
+        raw_body = json.dumps({
+            'event': 'charge.success',
+            'data': {'reference': 'PAY-THA-NEWWH01'}
+        }).encode('utf-8')
+        header_val = self._sign_modern_header(raw_body)
+
+        resp = self.client.post(
+            '/payments/webhook/paystack',
+            data=raw_body,
+            content_type='application/json',
+            headers={'Paystack-Signature': header_val}
+        )
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json()['status'], 'success')
+        self.assertEqual(Booking.query.get(booking.booking_id).status, 'confirmed')
+        self.assertEqual(Payment.query.get(payment.payment_id).status, 'verified')
+        self.assertEqual(Receipt.query.filter_by(payment_id=payment.payment_id).count(), 1)
+
+    @patch('app.routes.payment.time.time', return_value=1760270400.0)
+    @patch('app.services.requests.get')
+    def test_modern_signature_requires_complete_whsec_prefix_and_rejects_wrong_secret_or_tampered_body(self, mock_get, _mock_time):
+        self.app.config['PAYSTACK_WEBHOOK_SECRET'] = self.TEST_WEBHOOK_SECRET
+        booking, payment, _ = self._create_pending_booking_and_payment(
+            day_offset=82, tx_ref='PAY-THA-NEWBAD1'
+        )
+        raw_body = json.dumps({
+            'event': 'charge.success',
+            'data': {'reference': 'PAY-THA-NEWBAD1'}
+        }).encode('utf-8')
+
+        # 1. Tampered raw body (same valid signature for original body) rejected
+        valid_sig_for_orig = self._sign_modern_header(raw_body)
+        tampered_body = json.dumps({
+            'event': 'charge.success',
+            'data': {'reference': 'PAY-THA-NEWBAD1', 'tampered': True}
+        }).encode('utf-8')
+        r_tamper = self.client.post(
+            '/payments/webhook/paystack',
+            data=tampered_body,
+            content_type='application/json',
+            headers={'Paystack-Signature': valid_sig_for_orig}
+        )
+        self.assertEqual(r_tamper.status_code, 401)
+
+        # 2. Signed with stripped 'whsec_' prefix rejected (must use complete whsec_ secret)
+        stripped_secret = self.TEST_WEBHOOK_SECRET[len('whsec_'):]
+        r_stripped = self.client.post(
+            '/payments/webhook/paystack',
+            data=raw_body,
+            content_type='application/json',
+            headers={'Paystack-Signature': self._sign_modern_header(raw_body, secret=stripped_secret)}
+        )
+        self.assertEqual(r_stripped.status_code, 401)
+
+        # 3. Signed with wrong whsec_ secret or API secret key rejected
+        for bad_secret in ('whsec_wrong_signing_secret_0000', self.TEST_SECRET):
+            r_wrong = self.client.post(
+                '/payments/webhook/paystack',
+                data=raw_body,
+                content_type='application/json',
+                headers={'Paystack-Signature': self._sign_modern_header(raw_body, secret=bad_secret)}
+            )
+            self.assertEqual(r_wrong.status_code, 401)
+            self.assertNotIn(self.TEST_WEBHOOK_SECRET, r_wrong.get_data(as_text=True))
+
+        mock_get.assert_not_called()
+        self.assertEqual(Booking.query.get(booking.booking_id).status, 'pending')
+        self.assertEqual(Payment.query.get(payment.payment_id).status, 'pending')
+
+    @patch('app.routes.payment.time.time', return_value=1760270400.0)
+    @patch('app.services.requests.get')
+    def test_modern_signature_missing_webhook_secret_config_fails_closed(self, mock_get, _mock_time):
+        self.app.config['PAYSTACK_WEBHOOK_SECRET'] = ''
+        raw_body = json.dumps({
+            'event': 'charge.success',
+            'data': {'reference': 'PAY-THA-NOMODSEC'}
+        }).encode('utf-8')
+
+        resp = self.client.post(
+            '/payments/webhook/paystack',
+            data=raw_body,
+            content_type='application/json',
+            headers={'Paystack-Signature': self._sign_modern_header(raw_body)}
+        )
+        self.assertEqual(resp.status_code, 500)
+        mock_get.assert_not_called()
+
+    @patch('app.routes.payment.time.time', return_value=1760270400.0)
+    @patch('app.services.requests.get')
+    def test_modern_signature_timestamp_tolerance_and_malformed_timestamps(self, mock_get, _mock_time):
+        self.app.config['PAYSTACK_WEBHOOK_SECRET'] = self.TEST_WEBHOOK_SECRET
+        booking_past, _, kobo_past = self._create_pending_booking_and_payment(
+            day_offset=86, tx_ref='PAY-THA-TSOK1'
+        )
+        booking_future, _, kobo_future = self._create_pending_booking_and_payment(
+            day_offset=90, tx_ref='PAY-THA-TSOK2'
+        )
+
+        # Within 300s boundary in past (t = now - 300) and future (t = now + 300) -> accepted
+        body_past = json.dumps({'event': 'charge.success', 'data': {'reference': 'PAY-THA-TSOK1'}}).encode('utf-8')
+        mock_get.return_value = self._mock_verify_success('PAY-THA-TSOK1', kobo_past)
+        r_ok_past = self.client.post(
+            '/payments/webhook/paystack',
+            data=body_past,
+            content_type='application/json',
+            headers={'Paystack-Signature': self._sign_modern_header(body_past, timestamp=self.FIXED_NOW_TS - 300)}
+        )
+        self.assertEqual(r_ok_past.status_code, 200)
+        self.assertEqual(Booking.query.get(booking_past.booking_id).status, 'confirmed')
+
+        body_future = json.dumps({'event': 'charge.success', 'data': {'reference': 'PAY-THA-TSOK2'}}).encode('utf-8')
+        mock_get.return_value = self._mock_verify_success('PAY-THA-TSOK2', kobo_future)
+        r_ok_future = self.client.post(
+            '/payments/webhook/paystack',
+            data=body_future,
+            content_type='application/json',
+            headers={'Paystack-Signature': self._sign_modern_header(body_future, timestamp=self.FIXED_NOW_TS + 300)}
+        )
+        self.assertEqual(r_ok_future.status_code, 200)
+        self.assertEqual(Booking.query.get(booking_future.booking_id).status, 'confirmed')
+
+        # Expired (>300s past), too far in future (>300s), and malformed timestamps -> 401
+        mock_get.reset_mock()
+        _, _, _ = self._create_pending_booking_and_payment(day_offset=94, tx_ref='PAY-THA-TSBAD')
+        bad_body = json.dumps({'event': 'charge.success', 'data': {'reference': 'PAY-THA-TSBAD'}}).encode('utf-8')
+        bad_timestamps = [
+            self.FIXED_NOW_TS - 301,
+            self.FIXED_NOW_TS + 301,
+            'notanumber',
+            '-1760270400',
+            '1760270400.5',
+            '1760_270_400',
+        ]
+        for bad_ts in bad_timestamps:
+            resp = self.client.post(
+                '/payments/webhook/paystack',
+                data=bad_body,
+                content_type='application/json',
+                headers={'Paystack-Signature': self._sign_modern_header(bad_body, timestamp=bad_ts)}
+            )
+            self.assertEqual(resp.status_code, 401, f"Expected 401 for timestamp={bad_ts!r}")
+
+        mock_get.assert_not_called()
+
+    @patch('app.routes.payment.time.time', return_value=1760270400.0)
+    @patch('app.services.requests.get')
+    def test_modern_signature_malformed_headers_rejected_safely(self, mock_get, _mock_time):
+        self.app.config['PAYSTACK_WEBHOOK_SECRET'] = self.TEST_WEBHOOK_SECRET
+        raw_body = json.dumps({'event': 'charge.success', 'data': {'reference': 'PAY-THA-MALF'}}).encode('utf-8')
+        valid_sig = hmac.new(
+            self.TEST_WEBHOOK_SECRET.encode('utf-8'),
+            f"{self.FIXED_NOW_TS}.".encode('ascii') + raw_body,
+            hashlib.sha512
+        ).hexdigest()
+
+        malformed_headers = [
+            '',
+            '   ',
+            'garbage-no-equals',
+            f't={self.FIXED_NOW_TS}',
+            f'v1=whk_1:{valid_sig}',
+            f't={self.FIXED_NOW_TS},v1=missingcolon',
+            f't={self.FIXED_NOW_TS},v1=:{valid_sig}',
+            f't={self.FIXED_NOW_TS},v1=whk_1:',
+            f't={self.FIXED_NOW_TS},t={self.FIXED_NOW_TS},v1=whk_1:{valid_sig}',
+            f't={self.FIXED_NOW_TS},v1=whk_1:non_ascii_\u00e9',
+        ]
+        for hdr in malformed_headers:
+            resp = self.client.post(
+                '/payments/webhook/paystack',
+                data=raw_body,
+                content_type='application/json',
+                headers={'Paystack-Signature': hdr}
+            )
+            self.assertEqual(resp.status_code, 401, f"Expected 401 for malformed header={hdr!r}")
+
+        mock_get.assert_not_called()
+
+    @patch('app.routes.payment.time.time', return_value=1760270400.0)
+    @patch('app.services.requests.get')
+    def test_modern_signature_multiple_v1_and_rotation_accepts_when_one_valid(self, mock_get, _mock_time):
+        self.app.config['PAYSTACK_WEBHOOK_SECRET'] = self.TEST_WEBHOOK_SECRET
+        booking, _, expected_kobo = self._create_pending_booking_and_payment(
+            day_offset=98, tx_ref='PAY-THA-ROTATE1'
+        )
+        mock_get.return_value = self._mock_verify_success('PAY-THA-ROTATE1', expected_kobo)
+
+        raw_body = json.dumps({'event': 'charge.success', 'data': {'reference': 'PAY-THA-ROTATE1'}}).encode('utf-8')
+        signed_payload = f"{self.FIXED_NOW_TS}.".encode('ascii') + raw_body
+        old_invalid_digest = hmac.new(b'whsec_retired_old_key_0000', signed_payload, hashlib.sha512).hexdigest()
+        current_valid_digest = hmac.new(self.TEST_WEBHOOK_SECRET.encode('utf-8'), signed_payload, hashlib.sha512).hexdigest()
+
+        rotated_header = (
+            f"t={self.FIXED_NOW_TS},"
+            f"v1=whk_old_retired:{old_invalid_digest},"
+            f"v1=whk_new_active:{current_valid_digest}"
+        )
+        resp = self.client.post(
+            '/payments/webhook/paystack',
+            data=raw_body,
+            content_type='application/json',
+            headers={'Paystack-Signature': rotated_header}
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json()['status'], 'success')
+        self.assertEqual(Booking.query.get(booking.booking_id).status, 'confirmed')
+
+    @patch('app.routes.payment.time.time', return_value=1760270400.0)
+    @patch('app.services.requests.get')
+    def test_invalid_modern_signature_does_not_fall_back_to_valid_legacy_signature(self, mock_get, _mock_time):
+        self.app.config['PAYSTACK_WEBHOOK_SECRET'] = self.TEST_WEBHOOK_SECRET
+        booking, payment, _ = self._create_pending_booking_and_payment(
+            day_offset=102, tx_ref='PAY-THA-NOFALLBACK'
+        )
+        raw_body = json.dumps({
+            'event': 'charge.success',
+            'data': {'reference': 'PAY-THA-NOFALLBACK'}
+        }).encode('utf-8')
+        valid_legacy_sig = self._sign_payload(raw_body)
+
+        # Invalid/wrong-secret Paystack-Signature + valid X-Paystack-Signature -> MUST reject 401
+        r_wrong = self.client.post(
+            '/payments/webhook/paystack',
+            data=raw_body,
+            content_type='application/json',
+            headers={
+                'Paystack-Signature': self._sign_modern_header(raw_body, secret='whsec_attacker_wrong'),
+                'X-Paystack-Signature': valid_legacy_sig,
+            }
+        )
+        self.assertEqual(r_wrong.status_code, 401)
+
+        # Expired Paystack-Signature + valid X-Paystack-Signature -> MUST reject 401
+        r_expired = self.client.post(
+            '/payments/webhook/paystack',
+            data=raw_body,
+            content_type='application/json',
+            headers={
+                'Paystack-Signature': self._sign_modern_header(raw_body, timestamp=self.FIXED_NOW_TS - 301),
+                'X-Paystack-Signature': valid_legacy_sig,
+            }
+        )
+        self.assertEqual(r_expired.status_code, 401)
+
+        # Empty Paystack-Signature header + valid X-Paystack-Signature -> MUST reject 401
+        r_empty = self.client.post(
+            '/payments/webhook/paystack',
+            data=raw_body,
+            content_type='application/json',
+            headers={
+                'Paystack-Signature': '',
+                'X-Paystack-Signature': valid_legacy_sig,
+            }
+        )
+        self.assertEqual(r_empty.status_code, 401)
+
+        mock_get.assert_not_called()
+        self.assertEqual(Booking.query.get(booking.booking_id).status, 'pending')
+        self.assertEqual(Payment.query.get(payment.payment_id).status, 'pending')
+
+    @patch('app.services.requests.get')
+    def test_legacy_signature_rejected_when_signed_with_webhook_secret_instead_of_secret_key(self, mock_get):
+        self.app.config['PAYSTACK_WEBHOOK_SECRET'] = self.TEST_WEBHOOK_SECRET
+        booking, payment, _ = self._create_pending_booking_and_payment(
+            day_offset=106, tx_ref='PAY-THA-LEGWRONG'
+        )
+        raw_body = json.dumps({
+            'event': 'charge.success',
+            'data': {'reference': 'PAY-THA-LEGWRONG'}
+        }).encode('utf-8')
+
+        resp = self.client.post(
+            '/payments/webhook/paystack',
+            data=raw_body,
+            content_type='application/json',
+            headers={'X-Paystack-Signature': self._sign_payload(raw_body, secret=self.TEST_WEBHOOK_SECRET)}
+        )
+        self.assertEqual(resp.status_code, 401)
+        mock_get.assert_not_called()
+        self.assertEqual(Booking.query.get(booking.booking_id).status, 'pending')
+        self.assertEqual(Payment.query.get(payment.payment_id).status, 'pending')
+
+    @patch('app.routes.payment.time.time', return_value=1760270400.0)
+    @patch('app.services.requests.get')
+    def test_modern_signature_hardening_rejects_long_timestamps_bad_lengths_nonhex_and_bad_key_ids(self, mock_get, _mock_time):
+        self.app.config['PAYSTACK_WEBHOOK_SECRET'] = self.TEST_WEBHOOK_SECRET
+        booking, payment, _ = self._create_pending_booking_and_payment(
+            day_offset=110, tx_ref='PAY-THA-HARDEN1'
+        )
+        raw_body = json.dumps({'event': 'charge.success', 'data': {'reference': 'PAY-THA-HARDEN1'}}).encode('utf-8')
+        signed_payload = f"{self.FIXED_NOW_TS}.".encode('ascii') + raw_body
+        valid_hex = hmac.new(self.TEST_WEBHOOK_SECRET.encode('utf-8'), signed_payload, hashlib.sha512).hexdigest()
+
+        # 1. Extremely long numeric timestamps (including >4300 digits that trigger Python int() ValueError) -> 401, never 500
+        for huge_ts in ('9' * 20, '9' * 5000, '00' + str(self.FIXED_NOW_TS)):
+            resp_ts = self.client.post(
+                '/payments/webhook/paystack',
+                data=raw_body,
+                content_type='application/json',
+                headers={'Paystack-Signature': f"t={huge_ts},v1=whk_primary01:{valid_hex}"}
+            )
+            self.assertEqual(resp_ts.status_code, 401, f"Expected 401 for huge/bad timestamp len={len(huge_ts)}")
+
+        # 2. Invalid signature lengths (short / 127 chars / 129 chars) -> 401
+        for bad_sig in ('deadbeef', valid_hex[:-1], valid_hex + 'a'):
+            resp_len = self.client.post(
+                '/payments/webhook/paystack',
+                data=raw_body,
+                content_type='application/json',
+                headers={'Paystack-Signature': f"t={self.FIXED_NOW_TS},v1=whk_primary01:{bad_sig}"}
+            )
+            self.assertEqual(resp_len.status_code, 401, f"Expected 401 for signature length={len(bad_sig)}")
+
+        # 3. Non-hexadecimal 128-char signatures -> 401
+        non_hex_128 = 'g' + valid_hex[1:]
+        non_hex_symbol = '!' + valid_hex[1:]
+        for bad_hex in (non_hex_128, non_hex_symbol):
+            resp_hex = self.client.post(
+                '/payments/webhook/paystack',
+                data=raw_body,
+                content_type='application/json',
+                headers={'Paystack-Signature': f"t={self.FIXED_NOW_TS},v1=whk_primary01:{bad_hex}"}
+            )
+            self.assertEqual(resp_hex.status_code, 401)
+
+        # 4. Invalid key ID formats (missing whk_ prefix, bare whk_, whitespace/invalid chars) -> 401
+        for bad_key_id in ('key_12345', 'pk_live_123', 'whk_', 'whk_bad key', 'whk_bad:col'):
+            resp_kid = self.client.post(
+                '/payments/webhook/paystack',
+                data=raw_body,
+                content_type='application/json',
+                headers={'Paystack-Signature': f"t={self.FIXED_NOW_TS},v1={bad_key_id}:{valid_hex}"}
+            )
+            self.assertEqual(resp_kid.status_code, 401, f"Expected 401 for key_id={bad_key_id!r}")
+
+        mock_get.assert_not_called()
+        self.assertEqual(Booking.query.get(booking.booking_id).status, 'pending')
+        self.assertEqual(Payment.query.get(payment.payment_id).status, 'pending')
+
+    @patch('app.routes.payment.time.time', return_value=1760270400.0)
+    @patch('app.services.requests.get')
+    def test_modern_signature_ignores_unknown_header_fields_with_valid_v1(self, mock_get, _mock_time):
+        self.app.config['PAYSTACK_WEBHOOK_SECRET'] = self.TEST_WEBHOOK_SECRET
+        booking, payment, expected_kobo = self._create_pending_booking_and_payment(
+            day_offset=114, tx_ref='PAY-THA-UNKFLD1'
+        )
+        mock_get.return_value = self._mock_verify_success('PAY-THA-UNKFLD1', expected_kobo)
+
+        raw_body = json.dumps({'event': 'charge.success', 'data': {'reference': 'PAY-THA-UNKFLD1'}}).encode('utf-8')
+        signed_payload = f"{self.FIXED_NOW_TS}.".encode('ascii') + raw_body
+        valid_hex = hmac.new(self.TEST_WEBHOOK_SECRET.encode('utf-8'), signed_payload, hashlib.sha512).hexdigest()
+
+        header_with_unknown = f"t={self.FIXED_NOW_TS},v0=future:ignored_sig,alg=hmac-sha512,v1=whk_live01:{valid_hex}"
+        resp = self.client.post(
+            '/payments/webhook/paystack',
+            data=raw_body,
+            content_type='application/json',
+            headers={'Paystack-Signature': header_with_unknown}
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json()['status'], 'success')
+        self.assertEqual(Booking.query.get(booking.booking_id).status, 'confirmed')
+        self.assertEqual(Payment.query.get(payment.payment_id).status, 'verified')
 
 
 if __name__ == '__main__':
