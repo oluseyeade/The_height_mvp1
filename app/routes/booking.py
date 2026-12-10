@@ -20,13 +20,45 @@ def init_booking_routes(app):
     @app.route('/api/apartments/<int:apartment_id>/check-availability', endpoint='apartments.api_check_availability')
     def api_check_availability(apartment_id):
         apartment = apt_service.get_apartment_by_id(apartment_id)
-        if not apartment or apartment.status != 'available':
+        if not apt_service.is_apartment_bookable(apartment):
             return jsonify({
                 "success": False,
                 "available": False,
                 "message": "This apartment is not available. Please check other available apartments. Thank you."
             }), 409
-        
+
+        check_in_str = (request.args.get('check_in') or '').strip()
+        check_out_str = (request.args.get('check_out') or '').strip()
+        if check_in_str or check_out_str:
+            try:
+                check_in = datetime.strptime(check_in_str, '%Y-%m-%d').date()
+                check_out = datetime.strptime(check_out_str, '%Y-%m-%d').date()
+            except (ValueError, TypeError):
+                return jsonify({
+                    "success": False,
+                    "available": False,
+                    "message": "Invalid check-in or check-out date format."
+                }), 400
+            if check_in < datetime.utcnow().date():
+                return jsonify({
+                    "success": False,
+                    "available": False,
+                    "message": "Check-in date cannot be in the past."
+                }), 400
+            if check_in >= check_out:
+                return jsonify({
+                    "success": False,
+                    "available": False,
+                    "message": "Check-out date must be after check-in date."
+                }), 400
+            avail_count, _ = apt_service.get_category_availability(apartment.category_id, check_in, check_out)
+            if avail_count <= 0:
+                return jsonify({
+                    "success": False,
+                    "available": False,
+                    "message": "All units in this apartment category are fully booked for your selected dates. Please choose different dates."
+                }), 409
+
         return jsonify({
             "success": True,
             "available": True,
@@ -37,11 +69,17 @@ def init_booking_routes(app):
     def create_booking_route(apartment_id):
         apartment = apt_service.get_apartment_by_id(apartment_id)
         if not apartment:
+            if request.is_json or request.headers.get('Accept') == 'application/json' or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                return jsonify({
+                    "success": False,
+                    "available": False,
+                    "message": "Apartment not found."
+                }), 404
             flash('Apartment not found.', 'danger')
             return redirect(url_for('apartments.list_apartments'))
 
-        # Single Source of Truth DB Availability Validation
-        if apartment.status != 'available':
+        # Single Source of Truth DB Availability & Category Inventory Enforcement
+        if not apt_service.is_apartment_bookable(apartment):
             if request.is_json or request.headers.get('Accept') == 'application/json' or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
                 return jsonify({
                     "success": False,

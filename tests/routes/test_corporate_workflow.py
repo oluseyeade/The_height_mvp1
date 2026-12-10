@@ -153,8 +153,8 @@ class CorporateBookingWorkflowTestCase(unittest.TestCase):
         )
         db.session.add(self.prop_settings)
 
-        self.cat_3br = Category(name='3-Bedroom Executive Suite', sort_order=1, is_active=True)
-        self.cat_2br = Category(name='2-Bedroom Premium Suite', sort_order=2, is_active=True)
+        self.cat_3br = Category(name='3-Bedrooms', sort_order=1, is_active=True)
+        self.cat_2br = Category(name='2-Bedrooms', sort_order=2, is_active=True)
         db.session.add_all([self.cat_3br, self.cat_2br])
         db.session.flush()
 

@@ -12,6 +12,7 @@ def init_apartment_routes(app):
         check_in = request.args.get('check_in')
         check_out = request.args.get('check_out')
         guests = request.args.get('guests')
+        category_filter = request.args.get('category')
 
         # Update booking session if search widget parameters submitted
         if check_in or check_out or guests:
@@ -19,7 +20,11 @@ def init_apartment_routes(app):
         else:
             get_booking_session()
 
-        showcase = apt_service.get_category_showcase(check_in_date=check_in, check_out_date=check_out)
+        showcase = apt_service.get_category_showcase(
+            check_in_date=check_in,
+            check_out_date=check_out,
+            category_filter=category_filter
+        )
         return render_template('apartments/list.html', showcase=showcase)
 
     @app.route('/apartments/<int:apartment_id>', endpoint='apartments.detail')
@@ -48,15 +53,25 @@ def init_apartment_routes(app):
         check_out = request.args.get('check_out')
         guests = request.args.get('guests')
 
-        update_booking_session(check_in=check_in, check_out=check_out, guests=guests, apartment=apartment)
+        is_bookable = apt_service.is_apartment_bookable(apartment)
+        if is_bookable:
+            update_booking_session(check_in=check_in, check_out=check_out, guests=guests, apartment=apartment)
         avail_count, free_units = apt_service.get_category_availability(apartment.category_id, check_in, check_out)
         published_images = apartment.published_images if apartment.is_publicly_visible else []
+        cat_spec = ApartmentService.get_bookable_category_spec(apartment.category)
+        display_title = cat_spec['display_name'] if cat_spec else apartment.display_title
+        display_address = cat_spec['address'] if cat_spec else '6 Olorunadaba Street, Off Hassan Oyo Street, Dopemu, Ikeja, Lagos.'
+        display_description = cat_spec['description'] if cat_spec else apartment.description
 
         return render_template(
             'apartments/detail.html',
             apartment=apartment,
             published_images=published_images,
             available_units_count=avail_count,
+            is_bookable=is_bookable,
+            display_title=display_title,
+            display_address=display_address,
+            display_description=display_description,
             mandatory_caution_fee=BookingService.resolve_mandatory_caution_fee()
         )
 

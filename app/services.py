@@ -406,13 +406,88 @@ class UserService:
         return user, "User registered successfully."
 
 class ApartmentService:
+    MAX_UNITS_PER_BOOKABLE_CATEGORY = 2
+    BOOKABLE_CATEGORY_SPECS = {
+        '3-bedrooms': {
+            'category_name': '3-Bedrooms',
+            'display_name': '3-Bedrooms Premium Apartment',
+            'address': '6 Olorunadaba Street, Off Hassan Oyo Street, Dopemu, Ikeja, Lagos.',
+            'description': 'Panoramic city views, private terrace, workstation & king-size master suite with 24/7 power.',
+            'max_units': 2,
+            'bedrooms': 3,
+        },
+        '2-bedrooms': {
+            'category_name': '2-Bedrooms',
+            'display_name': '2-Bedrooms Premium Apartment',
+            'address': '6 Olorunadaba Street, Off Hassan Oyo Street, Dopemu, Ikeja, Lagos.',
+            'description': 'Expansive living room, private terrace & king-size master suite with 24/7 power.',
+            'max_units': 2,
+            'bedrooms': 2,
+        },
+    }
+
+    @classmethod
+    def get_bookable_category_spec(cls, category_or_name):
+        if category_or_name is None:
+            return None
+        if isinstance(category_or_name, Category):
+            if category_or_name.is_active is False:
+                return None
+            raw_name = category_or_name.name
+        else:
+            raw_name = str(category_or_name)
+        norm = (raw_name or '').strip().lower()
+        return cls.BOOKABLE_CATEGORY_SPECS.get(norm)
+
+    @classmethod
+    def get_bookable_units_for_category(cls, category_id, for_update=False):
+        if not category_id:
+            return []
+        cat = Category.query.get(category_id)
+        spec = cls.get_bookable_category_spec(cat)
+        if not spec:
+            return []
+        q = Apartment.query.filter_by(category_id=category_id, status='available').order_by(Apartment.apartment_id.asc())
+        if for_update:
+            q = q.with_for_update()
+        return q.limit(spec['max_units']).all()
+
+    @classmethod
+    def is_apartment_bookable(cls, apartment):
+        if not apartment:
+            return False
+        if (apartment.status or '').strip().lower() != 'available':
+            return False
+        spec = cls.get_bookable_category_spec(apartment.category)
+        if not spec:
+            return False
+        bookable_ids = [u.apartment_id for u in cls.get_bookable_units_for_category(apartment.category_id)]
+        return apartment.apartment_id in bookable_ids
+
     def get_all_active_apartments(self):
-        return Apartment.query.filter_by(status='available').all()
+        categories = Category.query.filter_by(is_active=True).order_by(Category.sort_order.asc(), Category.category_id.asc()).all()
+        active_units = []
+        for cat in categories:
+            if self.get_bookable_category_spec(cat):
+                active_units.extend(self.get_bookable_units_for_category(cat.category_id))
+        return active_units
 
     def get_featured_apartments(self, limit=4):
         from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
         try:
-            return Apartment.query.filter_by(is_featured=True, status='available').limit(limit).all()
+            categories = Category.query.filter_by(is_active=True).order_by(Category.sort_order.asc(), Category.category_id.asc()).all()
+            featured = []
+            for cat in categories:
+                if not self.get_bookable_category_spec(cat):
+                    continue
+                units = self.get_bookable_units_for_category(cat.category_id)
+                if not units:
+                    continue
+                featured_unit = next((u for u in units if u.is_featured), units[0])
+                featured.append(featured_unit)
+                if len(featured) >= limit:
+                    break
+            return featured
         except (ProgrammingError, OperationalError, DBAPIError) as e:
             err_str = str(e).lower()
             if '1146' in err_str or "doesn't exist" in err_str or 'no such table' in err_str:
@@ -436,11 +511,9 @@ class ApartmentService:
         """
         from sqlalchemy import and_, or_
 
-        category = Category.query.get(category_id)
-        if not category:
+        units = self.get_bookable_units_for_category(category_id)
+        if not units:
             return 0, []
-
-        units = Apartment.query.filter_by(category_id=category_id, status='available').all()
         if not check_in_date or not check_out_date:
             return len(units), units
 
@@ -492,11 +565,17 @@ class ApartmentService:
 
         return len(free_units), free_units
 
-    def get_category_showcase(self, check_in_date=None, check_out_date=None):
-        categories = Category.query.filter_by(is_active=True).order_by(Category.sort_order).all()
+    def get_category_showcase(self, check_in_date=None, check_out_date=None, category_filter=None):
+        categories = Category.query.filter_by(is_active=True).order_by(Category.sort_order.asc(), Category.category_id.asc()).all()
+        clean_filter = (category_filter or '').strip().lower()
         showcase = []
         for cat in categories:
-            units = Apartment.query.filter_by(category_id=cat.category_id, status='available').all()
+            spec = self.get_bookable_category_spec(cat)
+            if not spec:
+                continue
+            if clean_filter and (cat.name or '').strip().lower() != clean_filter:
+                continue
+            units = self.get_bookable_units_for_category(cat.category_id)
             if not units:
                 continue
             primary_unit = units[0]
@@ -504,14 +583,15 @@ class ApartmentService:
             showcase.append({
                 'category_id': cat.category_id,
                 'name': cat.name,
-                'description': primary_unit.description,
+                'description': spec['description'],
+                'address': spec['address'],
                 'price_per_night': primary_unit.price_per_night,
                 'bedrooms': primary_unit.bedrooms,
                 'bathrooms': primary_unit.bathrooms,
                 'capacity': primary_unit.capacity,
                 'cover_image': primary_unit.cover_image,
                 'apartment_id': primary_unit.apartment_id,
-                'display_title': primary_unit.display_title,
+                'display_title': spec['display_name'],
                 'total_units': len(units),
                 'available_units_count': avail_count,
                 'is_available': avail_count > 0,
@@ -525,6 +605,7 @@ class ApartmentService:
     MAX_IMAGE_PIXELS = 40_000_000
     MAX_IMAGE_DIMENSION = 10000
     MIN_PUBLISHED_IMAGES = 5
+    MAX_IMAGES_PER_APARTMENT = 8
     RECOMMENDED_CATEGORIES = ('bedroom', 'kitchen', 'bathroom', 'sitting_room')
     _s3_health_cache_lock = threading.Lock()
     _s3_health_cache = {}
@@ -1316,6 +1397,8 @@ class ApartmentService:
             'published_count': published_count,
             'unpublished_count': len(all_imgs) - published_count,
             'min_required': cls.MIN_PUBLISHED_IMAGES,
+            'max_allowed': cls.MAX_IMAGES_PER_APARTMENT,
+            'remaining_slots': max(0, cls.MAX_IMAGES_PER_APARTMENT - len(all_imgs)),
             'meets_minimum': published_count >= cls.MIN_PUBLISHED_IMAGES,
             'shortfall': max(0, cls.MIN_PUBLISHED_IMAGES - published_count),
             'covered_categories': covered_categories,
@@ -1372,9 +1455,16 @@ class ApartmentService:
     ):
         from app.models import ApartmentImage
 
-        apartment = Apartment.query.get(apartment_id)
+        apartment = Apartment.query.filter_by(apartment_id=apartment_id).with_for_update().first()
         if not apartment:
             return None, "Apartment not found."
+
+        existing_count = ApartmentImage.query.filter_by(apartment_id=apartment_id).count()
+        if existing_count >= self.MAX_IMAGES_PER_APARTMENT:
+            return None, (
+                f"Cannot add image: '{apartment.display_title}' has reached the maximum capacity of "
+                f"{self.MAX_IMAGES_PER_APARTMENT} images per apartment."
+            )
 
         clean_cat, cat_err = self.normalize_image_category(category, allow_default=True)
         if cat_err:
@@ -1448,9 +1538,18 @@ class ApartmentService:
         is_cover=False,
         ip_address=None
     ):
+        from app.models import ApartmentImage
+
         apartment = Apartment.query.get(apartment_id)
         if not apartment:
             return None, "Selected apartment does not exist."
+
+        existing_count = ApartmentImage.query.filter_by(apartment_id=apartment_id).count()
+        if existing_count >= self.MAX_IMAGES_PER_APARTMENT:
+            return None, (
+                f"Cannot upload image: '{apartment.display_title}' has reached the maximum capacity of "
+                f"{self.MAX_IMAGES_PER_APARTMENT} images per apartment."
+            )
 
         clean_cat, cat_err = self.normalize_image_category(category, allow_default=True)
         if cat_err:
@@ -1940,10 +2039,14 @@ class ApartmentService:
                 pass
             return False, "Failed to update cover photograph due to a database or audit error."
 
-    def update_apartment_price(self, apartment_id, new_price):
+    def update_apartment_price(self, apartment_id, new_price, user_id=None, ip_address=None):
         apartment = Apartment.query.get(apartment_id)
         if not apartment:
             return None, "Apartment not found."
+
+        cat_spec = self.get_bookable_category_spec(apartment.category)
+        if not cat_spec or not self.is_apartment_bookable(apartment):
+            return None, "Price updates are permitted only for active bookable 3-Bedrooms and 2-Bedrooms apartments."
 
         try:
             price_val = float(new_price)
@@ -1952,9 +2055,27 @@ class ApartmentService:
         except (ValueError, TypeError):
             return None, "Invalid price format. Must be a numeric value."
 
-        apartment.price_per_night = price_val
+        old_price = float(apartment.price_per_night or 0.0)
+        units = self.get_bookable_units_for_category(apartment.category_id)
+        for unit in units:
+            unit.price_per_night = price_val
+
+        display_name = cat_spec['display_name']
+        if user_id is not None:
+            AuditService.add_audit_log(
+                user_id=user_id,
+                action='UPDATE_APARTMENT_PRICE',
+                activity_type='APARTMENT_PRICING',
+                module='PROPERTIES',
+                ip_address=ip_address,
+                description=(
+                    f"Updated nightly price for '{display_name}' "
+                    f"(Apartment #{apartment.apartment_id}, Category #{apartment.category_id}) "
+                    f"from ₦{old_price:,.2f} to ₦{price_val:,.2f}."
+                ),
+            )
         db.session.commit()
-        return apartment, f"Price for '{apartment.title}' updated successfully to ₦{price_val:,.2f} per night."
+        return apartment, f"Price for '{display_name}' updated successfully to ₦{price_val:,.2f} per night."
 
 class BookingService:
     @staticmethod
@@ -2301,6 +2422,10 @@ class BookingService:
         target_category_id = target_apartment.category_id
         requested_apartment_id = target_apartment.apartment_id
 
+        cat_spec = ApartmentService.get_bookable_category_spec(target_apartment.category)
+        if not cat_spec:
+            return None, "This apartment type is not available for guest bookings."
+
         from app.models import Booking
 
         # Start a clean InnoDB transaction before locking Apartments so REPEATABLE READ
@@ -2308,18 +2433,22 @@ class BookingService:
         BookingService._reset_clean_read_transaction()
 
         # Category Physical-Unit Allocation Strategy with Transaction Lock
-        # Find all physical units in this apartment category in deterministic apartment_id order
+        # Strictly capped at the configured maximum units per apartment category (2 units).
         category_units = (
             Apartment.query
             .filter_by(category_id=target_category_id, status='available')
             .order_by(Apartment.apartment_id.asc())
             .with_for_update()
             .all()
-        )
+        )[:cat_spec['max_units']]
         if not category_units:
             if commit:
                 BookingService._reset_clean_read_transaction()
             return None, "No active physical units available in this category."
+        if requested_apartment_id not in [u.apartment_id for u in category_units]:
+            if commit:
+                BookingService._reset_clean_read_transaction()
+            return None, "This apartment unit is not available for guest bookings."
 
         def check_unit_free(unit_id):
             # Current locking reads (Apartment -> Booking -> Availability order) guarantee

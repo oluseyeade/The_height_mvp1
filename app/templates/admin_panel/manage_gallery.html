@@ -112,7 +112,7 @@
 
             <div class="small text-muted">
               Category: <strong class="text-light">{{ active_apt.category.name if active_apt.category else 'General' }}</strong> ·
-              Total Stored: <strong class="text-white">{{ active_readiness.total_count }}</strong> ·
+              Total Stored: <strong class="text-white">{{ active_readiness.total_count }}/{{ active_readiness.max_allowed|default(8) }}</strong> ·
               Published: <strong class="text-success">{{ active_readiness.published_count }}</strong> ·
               Unpublished Drafts: <strong class="text-warning">{{ active_readiness.unpublished_count }}</strong>
             </div>
@@ -162,7 +162,7 @@
       <div class="glass-card p-4 border-gold mb-5">
         <h5 class="fw-bold text-gold mb-2"><i class="fas fa-cloud-upload-alt me-2"></i> Upload Photographs for {{ active_apt.display_title }}</h5>
         <p class="small text-muted mb-3">
-          Select one or multiple JPG, JPEG, PNG, or WEBP files (max 8 MB per photograph, up to 10 photographs / 48 MB total per upload).
+          Select one or multiple JPG, JPEG, PNG, or WEBP files (max 8 MB per photograph, up to 8 images per apartment / 48 MB total per upload).
           Preview each image, assign its room category and optional caption, and choose whether to save as an <strong>Unpublished Draft</strong> (private preview) or <strong>Publish Immediately</strong>.
         </p>
 

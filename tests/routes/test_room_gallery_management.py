@@ -1326,6 +1326,132 @@ class RoomGalleryManagementTestCase(unittest.TestCase):
         entrypoint_txt = open(os.path.join(repo_root, 'docker-entrypoint.sh'), encoding='utf-8').read()
         self.assertIn('exec gosu 10001:10001 "$@"', entrypoint_txt)
 
+    def test_12_eight_image_gallery_capacity_and_ninth_image_rejection(self):
+        self.assertEqual(ApartmentService.MAX_IMAGES_PER_APARTMENT, 8)
+        self._login(self.admin_ok)
+
+        uploaded_ids = []
+        for idx in range(1, 9):
+            r_up = self._upload_via_route(
+                self.room_a.apartment_id,
+                [(io.BytesIO(_make_image_bytes(color=(idx * 25, 70, 130))), f'cap_{idx}.jpg')],
+                category='other',
+                caption=f'Interior Shot {idx}',
+                is_published='1'
+            )
+            self.assertEqual(r_up.status_code, 200, f"Upload #{idx} failed: {r_up.get_data(as_text=True)}")
+            uploaded_ids.append(r_up.get_json()['image_ids'][0])
+
+            # Confirm 5, 6, 7, and 8 images all save and display cleanly on customer detail page
+            if idx in (5, 6, 7, 8):
+                self._logout()
+                detail_resp = self.client.get(f'/apartments/{self.room_a.apartment_id}')
+                self.assertEqual(detail_resp.status_code, 200)
+                detail_html = detail_resp.get_data(as_text=True)
+                self.assertIn(f'See All Photos ({idx})', detail_html)
+                self.assertIn(f'1 / {idx}', detail_html)
+                for img_id in uploaded_ids:
+                    self.assertIn(f'/apartments/images/{img_id}', detail_html)
+                if idx > 5:
+                    self.assertIn(f'+{idx - 5} more', detail_html)
+                    self.assertIn(f'View all {idx} photos', detail_html)
+                self._login(self.admin_ok)
+
+        # Admin gallery page displays 8/8 capacity cleanly
+        admin_gal_html = self.client.get(f'/admin/apartments/gallery?apartment_id={self.room_a.apartment_id}').get_data(as_text=True)
+        self.assertIn('8/8', admin_gal_html)
+
+        # Adding a 9th image via admin route MUST be rejected without altering existing 8 images
+        r_ninth = self._upload_via_route(
+            self.room_a.apartment_id,
+            [(io.BytesIO(_make_image_bytes(color=(220, 40, 40))), 'ninth.jpg')],
+            category='other',
+            caption='Ninth Shot Rejected',
+            is_published='1'
+        )
+        self.assertEqual(r_ninth.status_code, 400)
+        ninth_json = r_ninth.get_json()
+        self.assertFalse(ninth_json['success'])
+        self.assertIn('8', ninth_json['message'])
+        self.assertEqual(ApartmentImage.query.filter_by(apartment_id=self.room_a.apartment_id).count(), 8)
+
+        # Direct service calls for a 9th image MUST also be rejected cleanly
+        svc = ApartmentService()
+        svc_img, svc_err = svc.add_apartment_image(
+            apartment_id=self.room_a.apartment_id,
+            image_url='private/properties/should_not_save.jpg',
+            user_id=self.admin_ok.user_id,
+            is_published=True
+        )
+        self.assertIsNone(svc_img)
+        self.assertIn('8', svc_err)
+        self.assertEqual(ApartmentImage.query.filter_by(apartment_id=self.room_a.apartment_id).count(), 8)
+
+        # Replacing one of the 8 existing images in-place still works
+        r_rep = self.client.post(
+            f'/admin/apartments/images/{uploaded_ids[0]}/replace',
+            data={
+                'apartment_id': str(self.room_a.apartment_id),
+                'image': (io.BytesIO(_make_image_bytes(color=(15, 200, 120))), 'replaced_eighth.jpg')
+            },
+            content_type='multipart/form-data',
+            headers={'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'}
+        )
+        self.assertEqual(r_rep.status_code, 200)
+        self.assertEqual(ApartmentImage.query.filter_by(apartment_id=self.room_a.apartment_id).count(), 8)
+
+        # Batch upload exceeding remaining capacity (e.g. 9 images on empty room_b, or 2 when 7 exist) MUST reject cleanly
+        r_batch_9 = self._upload_via_route(
+            self.room_b.apartment_id,
+            [(io.BytesIO(_make_image_bytes(color=(i * 20, 60, 110))), f'b9_{i}.jpg') for i in range(9)],
+            is_published='0'
+        )
+        self.assertEqual(r_batch_9.status_code, 400)
+        self.assertFalse(r_batch_9.get_json()['success'])
+        self.assertEqual(ApartmentImage.query.filter_by(apartment_id=self.room_b.apartment_id).count(), 0)
+
+        # Upload 7 to room_b, then reject batch of 2 (total would be 9 > 8)
+        r_batch_7 = self._upload_via_route(
+            self.room_b.apartment_id,
+            [(io.BytesIO(_make_image_bytes(color=(i * 25, 80, 100))), f'b7_{i}.jpg') for i in range(7)],
+            is_published='1'
+        )
+        self.assertEqual(r_batch_7.status_code, 200)
+        self.assertEqual(ApartmentImage.query.filter_by(apartment_id=self.room_b.apartment_id).count(), 7)
+
+        r_batch_over = self._upload_via_route(
+            self.room_b.apartment_id,
+            [(io.BytesIO(_make_image_bytes(color=(i * 30, 90, 120))), f'over_{i}.jpg') for i in range(2)],
+            is_published='1'
+        )
+        self.assertEqual(r_batch_over.status_code, 400)
+        self.assertIn('1 slot', r_batch_over.get_json()['message'])
+        self.assertEqual(ApartmentImage.query.filter_by(apartment_id=self.room_b.apartment_id).count(), 7)
+
+        # SuperAdmin add-property with 9 images is rejected without creating a 9-image property
+        self._login(self.superadmin)
+        r_sa_9 = self.client.post(
+            '/superadmin/add-property',
+            data={
+                'title': 'Nine Image Property Rejected',
+                'description': 'Should fail validation for 9 images.',
+                'category_id': str(self.cat.category_id),
+                'price_per_night': '200000.00',
+                'bedrooms': '2',
+                'bathrooms': '2',
+                'capacity': '4',
+                'status': 'available',
+                'images': [
+                    (io.BytesIO(_make_image_bytes(color=(i * 22, 100, 140))), f'sa_{i}.jpg')
+                    for i in range(9)
+                ]
+            },
+            content_type='multipart/form-data'
+        )
+        self.assertEqual(r_sa_9.status_code, 200)
+        self.assertIsNone(Apartment.query.filter_by(title='Nine Image Property Rejected').first())
+        self.assertIn('at most 8 images', r_sa_9.get_data(as_text=True).lower())
+
 
 if __name__ == '__main__':
     unittest.main()

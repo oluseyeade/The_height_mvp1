@@ -70,31 +70,27 @@ def seed_database(app_instance=None):
             db.session.commit()
             print("[OK] Default Operations Admin account created (admin@theheightapartment.com).")
 
-        # Seed Categories
+        # Seed Categories (Canonical Bookable Inventory Only)
         categories_data = [
-            ('3-Bedrooms', 'Spacious 3-bedroom luxury suites'),
-            ('2-Bedrooms', 'Modern and well-furnished 2-bedroom apartments'),
-            ('1-Bedroom', 'Tastefully finished 1-bedroom apartments'),
-            ('Studio Apartment', 'Cozy modern studio apartment for executive stays')
+            ('3-Bedrooms', 'Spacious 3-bedroom luxury suites', 1, True),
+            ('2-Bedrooms', 'Modern and well-furnished 2-bedroom apartments', 2, True),
         ]
 
-        for cat_name, desc in categories_data:
+        for cat_name, desc, sort_ord, is_act in categories_data:
             cat = Category.query.filter_by(name=cat_name).first()
             if not cat:
-                db.session.add(Category(name=cat_name, description=desc))
+                db.session.add(Category(name=cat_name, description=desc, sort_order=sort_ord, is_active=is_act))
         db.session.commit()
         print("[OK] Categories seeded.")
 
-        # Seed Sample Apartments
+        # Seed Sample Apartments (2 units of 3-Bedrooms Premium, 2 units of 2-Bedrooms Premium)
         if Apartment.query.count() == 0:
             cat_3bed = Category.query.filter_by(name='3-Bedrooms').first()
             cat_2bed = Category.query.filter_by(name='2-Bedrooms').first()
-            cat_1bed = Category.query.filter_by(name='1-Bedroom').first()
-            cat_studio = Category.query.filter_by(name='Studio Apartment').first()
 
             apt1 = Apartment(
                 title='3-Bedrooms Premium Apartment (Unit 1)',
-                description='Panoramic city views, private terrace, jacuzzi & king-size master suite with 24/7 power guarantee & fiber Wi-Fi.',
+                description='Panoramic city views, private terrace, workstation & king-size master suite with 24/7 power.',
                 price_per_night=180000.00,
                 bedrooms=3,
                 bathrooms=3,
@@ -103,8 +99,8 @@ def seed_database(app_instance=None):
                 status='available'
             )
             apt1_unit2 = Apartment(
-                title='3-Bedrooms Executive Suite (Unit 2)',
-                description='Panoramic city views, private terrace, jacuzzi & king-size master suite with 24/7 power guarantee & fiber Wi-Fi.',
+                title='3-Bedrooms Premium Apartment (Unit 2)',
+                description='Panoramic city views, private terrace, workstation & king-size master suite with 24/7 power.',
                 price_per_night=180000.00,
                 bedrooms=3,
                 bathrooms=3,
@@ -113,8 +109,8 @@ def seed_database(app_instance=None):
                 status='available'
             )
             apt2 = Apartment(
-                title='2-Bedrooms well funished (Unit 1)',
-                description='Expansive living room, executive work station & chef-inspired kitchen tailored for corporate executives.',
+                title='2-Bedrooms Premium Apartment (Unit 1)',
+                description='Expansive living room, private terrace & king-size master suite with 24/7 power.',
                 price_per_night=135000.00,
                 bedrooms=2,
                 bathrooms=2,
@@ -123,8 +119,8 @@ def seed_database(app_instance=None):
                 status='available'
             )
             apt2_unit2 = Apartment(
-                title='2-Bedrooms Diplomatic Suite (Unit 2)',
-                description='Expansive living room, executive work station & chef-inspired kitchen tailored for corporate executives.',
+                title='2-Bedrooms Premium Apartment (Unit 2)',
+                description='Expansive living room, private terrace & king-size master suite with 24/7 power.',
                 price_per_night=135000.00,
                 bedrooms=2,
                 bathrooms=2,
@@ -132,27 +128,7 @@ def seed_database(app_instance=None):
                 is_featured=True,
                 status='available'
             )
-            apt3 = Apartment(
-                title='1-Bedroom tastefully finished',
-                description='Ideal for short stays with plush lounge area and swimming pool access.',
-                price_per_night=65000.00,
-                bedrooms=1,
-                bathrooms=1,
-                category_id=cat_1bed.category_id,
-                is_featured=True,
-                status='available'
-            )
-            apt4 = Apartment(
-                title='Studio Apartment Premium',
-                description='Cozy modern layout for solo business traveler or couple seeking high-end luxury.',
-                price_per_night=45000.00,
-                bedrooms=1,
-                bathrooms=1,
-                category_id=cat_studio.category_id,
-                is_featured=True,
-                status='available'
-            )
-            db.session.add_all([apt1, apt1_unit2, apt2, apt2_unit2, apt3, apt4])
+            db.session.add_all([apt1, apt1_unit2, apt2, apt2_unit2])
             db.session.commit()
             print("[OK] Apartment inventory seeded (2x 3-Bedrooms, 2x 2-Bedrooms).")
     finally:

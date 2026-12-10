@@ -15,6 +15,7 @@ def init_superadmin_routes(app):
     @superadmin_only
     def superadmin_dashboard_route():
         apartments = apt_service.get_all_active_apartments()
+        pricing_categories = apt_service.get_category_showcase()
 
         # Compute Financial & Operational Metrics
         # Earned booking revenue includes ONLY cleanly verified payments (status='verified' AND
@@ -91,7 +92,7 @@ def init_superadmin_routes(app):
             'confirmed_bookings': len([b for b in all_bookings if b.status in ['confirmed', 'CONFIRMED']])
         }
 
-        return render_template('dashboard/superadmin_dashboard.html', apartments=apartments, metrics=metrics, refunds=all_refunds, bookings=all_bookings)
+        return render_template('dashboard/superadmin_dashboard.html', apartments=apartments, pricing_categories=pricing_categories, metrics=metrics, refunds=all_refunds, bookings=all_bookings)
 
     @app.route('/superadmin/add-property', methods=['GET', 'POST'], endpoint='superadmin_panel.add_property')
     @superadmin_only
@@ -176,6 +177,14 @@ def init_superadmin_routes(app):
 
                 # Validate & stage uploaded images first in secure private storage
                 uploaded_files = request.files.getlist('images')
+                non_empty_files = [f for f in uploaded_files if f and f.filename]
+                if len(non_empty_files) > ApartmentService.MAX_IMAGES_PER_APARTMENT:
+                    flash(
+                        f"You can upload at most {ApartmentService.MAX_IMAGES_PER_APARTMENT} images per apartment.",
+                        "danger"
+                    )
+                    return render_template('dashboard/add_property.html', categories=categories, amenities=amenities)
+
                 cover_index = request.form.get('cover_image_index', 0, type=int)
                 staged_entries = []
                 rejected_upload_count = 0

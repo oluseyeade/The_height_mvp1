@@ -445,6 +445,10 @@ body.cookie-banner-visible .whatsapp-circular-btn {
   border: 1px solid var(--border-muted);
 }
 
+.room-card .facility-pill {
+  color: #FFFFFF;
+}
+
 /* ==========================================================================
    ADMIN DASHBOARD CARD TYPOGRAPHY & ICON COLOR PRESERVATION SYSTEM
    Enhances text readability across all Admin Dashboard cards by setting

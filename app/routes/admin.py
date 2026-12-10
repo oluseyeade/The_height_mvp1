@@ -14,6 +14,7 @@ from app.decorators import (
     filter_bookings_for_corporate_isolation,
     is_active_superadmin,
     is_authorized_admin_for_records,
+    superadmin_only,
 )
 from app.models import User
 from app.extensions import db
@@ -682,6 +683,7 @@ def init_admin_routes(app):
         from app.services import ApartmentService
 
         apartments = apt_service.get_all_active_apartments()
+        pricing_categories = apt_service.get_category_showcase()
         all_apartments = Apartment.query.order_by(Apartment.apartment_id.asc()).all()
         room_readiness = {
             a.apartment_id: ApartmentService.get_room_publication_readiness(a)
@@ -693,20 +695,42 @@ def init_admin_routes(app):
         return render_template(
             'dashboard/admin_dashboard.html',
             apartments=apartments,
+            pricing_categories=pricing_categories,
             all_apartments=all_apartments,
             room_readiness=room_readiness,
             incomplete_rooms_count=incomplete_rooms_count
         )
 
     @app.route('/admin/apartments/<int:apartment_id>/price', methods=['POST'], endpoint='admin_panel.update_apartment_price')
-    @admin_permission_required(ADMIN_PERM_APARTMENTS)
+    @superadmin_only
     def update_price_route(apartment_id):
+        is_ajax = (
+            request.is_json
+            or request.headers.get('Accept') == 'application/json'
+            or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        )
         new_price = request.form.get('price_per_night')
-        apt, msg = apt_service.update_apartment_price(apartment_id, new_price)
+        if new_price is None and request.is_json:
+            payload_in = request.get_json(silent=True) or {}
+            new_price = payload_in.get('price_per_night')
+
+        apt, msg = apt_service.update_apartment_price(
+            apartment_id,
+            new_price,
+            user_id=current_user.user_id,
+            ip_address=request.remote_addr,
+        )
+        if is_ajax:
+            if apt:
+                return jsonify({'success': True, 'message': msg, 'price_per_night': float(apt.price_per_night)}), 200
+            return jsonify({'success': False, 'message': msg}), 400
         if apt:
             flash(msg, 'success')
         else:
             flash(msg, 'danger')
+        target = request.form.get('redirect_to', '').strip().lower()
+        if target == 'superadmin':
+            return redirect(url_for('superadmin_panel.dashboard'))
         return redirect(url_for('admin_panel.dashboard'))
 
     # -------------------------------------------------------------------------
@@ -4048,6 +4072,28 @@ def init_admin_routes(app):
             max_files = int(current_app.config.get('MAX_GALLERY_UPLOAD_FILES', 10))
             if len(uploaded_files) > max_files:
                 msg = f'You can upload at most {max_files} photographs per batch.'
+                if is_ajax:
+                    return jsonify({'success': False, 'message': msg}), 400
+                flash(msg, 'danger')
+                return redirect(url_for('admin_panel.manage_gallery', apartment_id=apartment_id))
+
+            max_per_apt = ApartmentService.MAX_IMAGES_PER_APARTMENT
+            existing_count = ApartmentImage.query.filter_by(apartment_id=apartment_id).count()
+            remaining_slots = max(0, max_per_apt - existing_count)
+            if remaining_slots <= 0:
+                msg = (
+                    f"Cannot upload more photographs: '{apartment.display_title}' already has the maximum "
+                    f"of {max_per_apt} images."
+                )
+                if is_ajax:
+                    return jsonify({'success': False, 'message': msg}), 400
+                flash(msg, 'danger')
+                return redirect(url_for('admin_panel.manage_gallery', apartment_id=apartment_id))
+            if len(uploaded_files) > remaining_slots:
+                msg = (
+                    f"Cannot upload {len(uploaded_files)} photograph(s): '{apartment.display_title}' already has "
+                    f"{existing_count} of {max_per_apt} maximum images ({remaining_slots} slot(s) remaining)."
+                )
                 if is_ajax:
                     return jsonify({'success': False, 'message': msg}), 400
                 flash(msg, 'danger')

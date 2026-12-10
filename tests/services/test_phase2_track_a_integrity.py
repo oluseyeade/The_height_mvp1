@@ -369,9 +369,23 @@ class Phase2TrackAIntegrityTestCase(unittest.TestCase):
     # STAGE 3 — AVAILABILITY & INVENTORY INTEGRITY (P2-CRIT-04, P2-MED-03, P2-MED-04)
     # ==================================================================
 
+    def _get_isolated_single_unit(self):
+        units = (
+            Apartment.query
+            .filter(Apartment.title.ilike('%2-Bedrooms%'))
+            .order_by(Apartment.apartment_id.asc())
+            .all()
+        )
+        primary = units[0]
+        primary.status = 'available'
+        for sister in units[1:]:
+            sister.status = 'unavailable'
+        db.session.commit()
+        return primary
+
     def test_s3_blocked_dates_block_customer_booking_and_corporate_conversion(self):
-        # Pick a single-unit category apartment (Studio Apartment) so sister units cannot mask block
-        studio = Apartment.query.filter(Apartment.title.ilike('%Studio%')).first()
+        # Isolate a single active unit so sister units cannot absorb the booking or block
+        studio = self._get_isolated_single_unit()
         self.assertIsNotNone(studio)
         today = datetime.utcnow().date()
         cin = today + timedelta(days=40)
@@ -540,7 +554,7 @@ class Phase2TrackAIntegrityTestCase(unittest.TestCase):
         )
 
     def test_s5_pending_booking_reuse_requires_exact_date_match(self):
-        studio = Apartment.query.filter(Apartment.title.ilike('%Studio%')).first()
+        studio = self._get_isolated_single_unit()
         today = datetime.utcnow().date()
         b1, _ = self.booking_service.create_booking(
             apartment_id=studio.apartment_id,

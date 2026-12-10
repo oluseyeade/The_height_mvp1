@@ -84,7 +84,8 @@ def init_public_routes(app):
         from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
         get_booking_session()
         try:
-            featured_apartments = apt_service.get_featured_apartments(limit=4)
+            featured_apartments = apt_service.get_featured_apartments(limit=2)
+            showcase = apt_service.get_category_showcase()
         except (ProgrammingError, OperationalError, DBAPIError) as e:
             err_str = str(e).lower()
             if '1146' in err_str or "doesn't exist" in err_str or 'no such table' in err_str:
@@ -92,9 +93,10 @@ def init_public_routes(app):
                 from app.extensions import db
                 db.session.rollback()
                 featured_apartments = []
+                showcase = []
             else:
                 raise
-        return render_template('public/index.html', apartments=featured_apartments)
+        return render_template('public/index.html', apartments=featured_apartments, showcase=showcase)
 
     @app.route('/contact', methods=['GET', 'POST'], endpoint='public.contact')
     def contact():

@@ -331,8 +331,8 @@
     <div class="glass-card p-4 mb-4 border-gold d-flex flex-wrap justify-content-between align-items-center">
       <div>
         <span class="badge bg-gold text-dark font-monospace text-uppercase px-3 py-1 mb-2">{{ apartment.category.name if apartment.category else 'Executive' }}</span>
-        <h1 class="display-5 fw-bold text-white mb-0 font-serif">{{ apartment.display_title }}</h1>
-        <p class="small text-muted mb-0"><i class="fas fa-map-marker-alt text-gold me-1"></i> Dopemu, Ikeja, Lagos · {{ apartment.bedrooms }} Bedroom Suite</p>
+        <h1 class="display-5 fw-bold text-white mb-0 font-serif">{{ display_title if display_title is defined else apartment.display_title }}</h1>
+        <p class="small text-gold fw-bold mb-0"><i class="fas fa-map-marker-alt text-gold me-1"></i> {{ display_address if display_address is defined else '6 Olorunadaba Street, Off Hassan Oyo Street, Dopemu, Ikeja, Lagos.' }} <span class="text-white fw-normal">· {{ apartment.bedrooms }} Bedroom Suite</span></p>
       </div>
       <div class="text-lg-end mt-3 mt-lg-0">
         <span class="text-gold fw-bold display-6 font-serif">₦{{ "{:,.2f}".format(apartment.price_per_night) }}</span>
@@ -442,7 +442,8 @@
     <!-- Centered Customer Booking Card Section -->
     <div class="row justify-content-center mb-5">
       <div class="col-lg-8">
-        {% if apartment.status == 'available' %}
+        {% set _booking_open = is_bookable if is_bookable is defined else (apartment.status == 'available') %}
+        {% if _booking_open %}
           <div class="glass-card p-5 border-gold shadow-lg">
             {% set caution_val = (mandatory_caution_fee|default(50000.0, true))|float %}
             {% set has_active_referral = (
@@ -614,7 +615,7 @@
       <div class="col-lg-8">
         <div class="glass-card p-4 border-gold">
           <h4 class="fw-bold text-white mb-3 font-serif">Suite Description</h4>
-          <p class="text-light opacity-90 mb-4">{{ apartment.description }}</p>
+          <p class="text-white opacity-90 mb-4">{{ display_description if display_description is defined else apartment.description }}</p>
 
           <h5 class="fw-bold text-gold mb-3 font-serif"><i class="fas fa-star me-2"></i> Key Features &amp; Suite Amenities</h5>
           <div class="row g-3 mb-4 text-light small">

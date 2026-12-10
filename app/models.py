@@ -358,7 +358,14 @@ class Apartment(db.Model):
         title = str(self.title or '')
         for suffix in ['(Unit 1)', '(Unit 2)', 'Unit 1', 'Unit 2', '(Unit 01)', '(Unit 02)', '3BR-01', '3BR-02', '2BR-01', '2BR-02']:
             title = title.replace(suffix, '')
-        return title.strip()
+        cleaned = title.strip()
+        legacy_map = {
+            '3-Bedrooms Executive Suite': '3-Bedrooms Premium Apartment',
+            '2-Bedrooms well funished': '2-Bedrooms Premium Apartment',
+            '2-Bedrooms well furnished': '2-Bedrooms Premium Apartment',
+            '2-Bedrooms Diplomatic Suite': '2-Bedrooms Premium Apartment',
+        }
+        return legacy_map.get(cleaned, cleaned)
 
 class ApartmentImage(db.Model):
     __tablename__ = 'apartment_images'

@@ -106,7 +106,7 @@ class Batch1SecurityControlsTestCase(unittest.TestCase):
         self.cust_b = self._make_user('Customer Beta', 'beta@batch1.test', self.r_cust.role_id)
 
         # Property / Apartment
-        cat = Category(name='Batch1 Suite', is_active=True)
+        cat = Category(name='2-Bedrooms', is_active=True)
         db.session.add(cat)
         db.session.flush()
         self.apt = Apartment(
@@ -1051,7 +1051,6 @@ class Batch1SecurityControlsTestCase(unittest.TestCase):
             ('GET', '/admin/bookings/export', None, book_only_admin, pay_only_admin),
             ('GET', '/admin/corporate', None, book_only_admin, pay_only_admin),
             ('POST', f'/admin/corporate/{enq.enquiry_id}/status', {'status': 'reviewed'}, book_only_admin, pay_only_admin),
-            ('POST', f'/admin/apartments/{self.apt.apartment_id}/price', {'price_per_night': '130000'}, apt_only_admin, book_only_admin),
             ('GET', '/admin/apartments/gallery', None, apt_only_admin, book_only_admin),
             ('GET', '/admin/agents', None, agent_only_admin, book_only_admin),
             ('GET', '/admin/commissions', None, agent_only_admin, book_only_admin),
@@ -1072,6 +1071,17 @@ class Batch1SecurityControlsTestCase(unittest.TestCase):
         self.assertEqual(CorporateEnquiry.query.get(enq.enquiry_id).status, 'new')
         self.assertEqual(float(Apartment.query.get(self.apt.apartment_id).price_per_night), 120000.00)
 
+        # 1b. Price updates are strictly SuperAdmin-only (even apartment-permission Admin is 403 denied)
+        for denied_price_user in (no_prof_admin, self.admin_inactive, zero_perm_admin, book_only_admin, apt_only_admin):
+            self._login(denied_price_user)
+            resp_price = self.client.post(
+                f'/admin/apartments/{self.apt.apartment_id}/price',
+                data={'price_per_night': '130000'},
+                headers=json_hdr,
+            )
+            self.assertEqual(resp_price.status_code, 403)
+        self.assertEqual(float(Apartment.query.get(self.apt.apartment_id).price_per_night), 120000.00)
+
         # 2. Multi-permission route: inspection approval (creates Refund) requires BOTH bookings AND payments
         self._login(book_only_admin)
         self.assertEqual(self.client.post(f'/admin/inspections/{insp.inspection_id}/approve', headers=json_hdr).status_code, 403)
@@ -1079,6 +1089,9 @@ class Batch1SecurityControlsTestCase(unittest.TestCase):
 
         # 3. Authorised domain Admins & SuperAdmin succeed
         self._login(apt_only_admin)
+        self.assertEqual(self.client.get('/admin/apartments/gallery').status_code, 200)
+
+        self._login(self.superadmin)
         self.assertEqual(
             self.client.post(f'/admin/apartments/{self.apt.apartment_id}/price', data={'price_per_night': '125000'}).status_code,
             302

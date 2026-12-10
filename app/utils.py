@@ -165,7 +165,7 @@ def update_booking_session(check_in=None, check_out=None, guests=None, apartment
     # Update Apartment Details if provided
     if apartment:
         b_session['apartment_id'] = apartment.apartment_id
-        b_session['apartment_name'] = apartment.title
+        b_session['apartment_name'] = apartment.display_title
         b_session['price_per_night'] = float(apartment.price_per_night)
 
     # Recalculate Totals

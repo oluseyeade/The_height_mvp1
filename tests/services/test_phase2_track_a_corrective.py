@@ -356,8 +356,22 @@ class TestPhase2TrackACorrectivePass(unittest.TestCase):
         expected_comm = round(float(booking.total_price) * 0.07, 2)
         self.assertAlmostEqual(float(comms[0].commission_amount), expected_comm, places=2)
 
+    def _get_isolated_single_unit(self):
+        units = (
+            Apartment.query
+            .filter(Apartment.title.ilike('%2-Bedrooms%'))
+            .order_by(Apartment.apartment_id.asc())
+            .all()
+        )
+        primary = units[0]
+        primary.status = 'available'
+        for sister in units[1:]:
+            sister.status = 'unavailable'
+        db.session.commit()
+        return primary
+
     def test_verify_payment_rejects_failed_expired_mismatched_and_conflicting_attempts(self):
-        studio = Apartment.query.filter(Apartment.title.ilike('%Studio%')).first()
+        studio = self._get_isolated_single_unit()
         booking, _ = self._create_booking(apt_id=studio.apartment_id, day_offset=20, nights=2, email='btrej@example.com')
         expected_total = round(float(booking.final_amount) + float(booking.caution_fee), 2)
 
@@ -436,7 +450,7 @@ class TestPhase2TrackACorrectivePass(unittest.TestCase):
     # =========================================================================
 
     def test_management_reservation_atomic_confirm_and_rejects_blocked_unit(self):
-        studio = Apartment.query.filter(Apartment.title.ilike('%Studio%')).first()
+        studio = self._get_isolated_single_unit()
         today = datetime.utcnow().date()
         cin = today + timedelta(days=26)
         cout = today + timedelta(days=28)
@@ -490,7 +504,7 @@ class TestPhase2TrackACorrectivePass(unittest.TestCase):
         self.assertIsNone(Booking.query.filter_by(guest_email='overlap.mgmt@example.com').first())
 
     def test_block_property_dates_refuses_active_pending_hold_and_allows_after_expiry(self):
-        studio = Apartment.query.filter(Apartment.title.ilike('%Studio%')).first()
+        studio = self._get_isolated_single_unit()
         booking, _ = self._create_booking(apt_id=studio.apartment_id, day_offset=32, nights=2, email='pendhold@example.com')
         self.assertEqual(booking.status, 'pending')
 
@@ -839,7 +853,7 @@ class TestPhase2TrackACorrectivePass(unittest.TestCase):
         """
         from sqlalchemy.dialects import mysql
 
-        studio = Apartment.query.filter(Apartment.title.ilike('%Studio%')).first()
+        studio = self._get_isolated_single_unit()
         today = datetime.utcnow().date()
         cin = today + timedelta(days=80)
         cout = today + timedelta(days=82)
@@ -902,7 +916,7 @@ class TestPhase2TrackACorrectivePass(unittest.TestCase):
            MUST observe Booking B's newly committed conflict and flag VERIFIED_CONFLICT
            instead of double-booking from a stale pre-HTTP snapshot.
         """
-        studio = Apartment.query.filter(Apartment.title.ilike('%Studio%')).first()
+        studio = self._get_isolated_single_unit()
         booking_a, _ = self._create_booking(
             apt_id=studio.apartment_id, day_offset=85, nights=2, email='race_a@example.com'
         )
@@ -967,7 +981,7 @@ class TestPhase2TrackACorrectivePass(unittest.TestCase):
         create_booking() resets the clean read transaction and uses locking current reads,
         so Guest A sees the newly committed booking and is rejected (no double booking).
         """
-        studio = Apartment.query.filter(Apartment.title.ilike('%Studio%')).first()
+        studio = self._get_isolated_single_unit()
         today = datetime.utcnow().date()
         cin = today + timedelta(days=90)
         cout = today + timedelta(days=92)
@@ -1578,7 +1592,7 @@ class TestPhase2TrackACorrectivePass(unittest.TestCase):
           4. Valid pending/flushed caller writes are NEVER rolled back by early-return cleanup.
           5. commit=False keeps the locked transaction open for the caller.
         """
-        studio = Apartment.query.filter(Apartment.title.ilike('%Studio%')).first()
+        studio = self._get_isolated_single_unit()
         today = datetime.utcnow().date()
         cin = today + timedelta(days=180)
         cout = cin + timedelta(days=2)
