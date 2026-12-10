@@ -403,8 +403,8 @@ class BookingUiAndCautionFixesTestCase(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
 
-        self.assertIn('<a href="mailto:theheightapartments@icloud.com"', html)
-        self.assertIn('theheightapartments@icloud.com</a>', html)
+        self.assertIn('<a href="mailto:info@theheightapartments.com"', html)
+        self.assertIn('info@theheightapartments.com</a>', html)
         self.assertIn('id="heroSearchForm"', html)
         self.assertIn('id="hero_check_in"', html)
         self.assertIn('id="hero_check_out"', html)

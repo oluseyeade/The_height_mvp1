@@ -265,7 +265,7 @@ class PropertySettings(db.Model):
     property_id = db.Column(db.Integer, db.ForeignKey('properties.property_id'), nullable=False)
     company_name = db.Column(db.String(150), default='The Height Apartment')
     company_phone = db.Column(db.String(50), default='+234 800 000 0000')
-    company_email = db.Column(db.String(120), default='info@theheightapartment.com')
+    company_email = db.Column(db.String(120), default='info@theheightapartments.com')
     caution_fee_amount = db.Column(db.Numeric(10, 2), default=50000.00)
     booking_deposit_amount = db.Column(db.Numeric(10, 2), default=50000.00)
     bank_name = db.Column(db.String(100), nullable=True)
