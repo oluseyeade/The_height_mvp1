@@ -8,12 +8,12 @@
 <section class="position-relative py-5 text-center d-flex align-items-center" style="min-height: 75vh; background: linear-gradient(180deg, rgba(11,11,11,0.75) 0%, rgba(11,11,11,0.95) 100%), url('{{ url_for('static', filename='images/theheight.png') }}') center/cover no-repeat;">
   <div class="container py-4">
     
-    <div class="max-w-800 mx-auto mb-4">
-      <span class="badge bg-gold text-dark font-monospace text-uppercase px-3 py-2 fs-6 mb-3 rounded-pill">
+    <div class="max-w-800 mx-auto mb-4 hero-text-pure-white">
+      <span class="badge text-white font-monospace text-uppercase px-3 py-2 fs-6 mb-3 rounded-pill">
         <i class="fas fa-crown me-2"></i> THE HEIGHT PREMIUM APARTMENTS
       </span>
       <h1 class="display-3 fw-bold text-white mb-2 font-serif">Elevate Your Stay</h1>
-      <p class="lead text-light opacity-90 fs-5 font-sans mb-0">
+      <p class="lead text-white fs-5 font-sans mb-0">
         Luxury Apartments Designed for Comfort, Business and Extended Living.
       </p>
     </div>
@@ -89,7 +89,7 @@
                  onclick="window.location.href='{{ url_for('apartments.detail', apartment_id=item.apartment_id) }}';">
               <!-- Property Image with Price / Status Badge Overlay -->
               <div class="room-card-img-wrapper position-relative">
-                <img src="{{ url_for('static', filename=item.cover_image) if not item.cover_image.startswith('http') else item.cover_image }}" alt="{{ item.display_title }}">
+                <img src="{{ url_for('static', filename=item.cover_image) if not item.cover_image.startswith('http') else item.cover_image }}" alt="{{ item.display_title }}" onerror="this.onerror=null;this.src='{{ url_for('static', filename='images/apartments/default.jpg') }}';">
                 
                 <!-- Premium Badge Overlay Top-Right -->
                 <div class="position-absolute top-0 end-0 m-3 z-2">
@@ -133,10 +133,16 @@
   <div class="container py-3">
     <div class="row align-items-center g-5">
       <div class="col-lg-7">
-        <span class="badge bg-gold text-dark fw-bold mb-2">Corporate &amp; Business Stays</span>
-        <h2 class="fw-bold text-white mb-3 font-serif">Extended Stays &amp; Corporate Housing</h2>
-        <p class="text-light lead fs-6 mb-4">
-          When your team travels for business, where they stay dictates how they perform. The Height offers fully serviced, secure 2 and 3-bedroom suites tailored for executive relocation, project teams, and international partners.
+        <span class="badge text-white fw-bold mb-2">CORPORATE &amp; BUSINESS STAYS</span>
+        <h2 class="fw-bold text-white mb-3 font-serif">Executive Accommodation. Designed Around Business.</h2>
+        <p class="text-white lead fs-6 mb-3">
+          Whether accommodating senior executives, relocating employees, hosting international partners or housing project teams, The Height provides a refined residential experience tailored to the demands of modern business.
+        </p>
+        <p class="text-white lead fs-6 mb-3">
+          Our fully serviced, secure two- and three-bedroom apartments offer the space, privacy and comfort professionals need for productive business trips, corporate assignments and extended stays.
+        </p>
+        <p class="text-white fw-semibold fs-6 mb-4">
+          More than accommodation. A better way to stay, work and feel at home.
         </p>
         <div class="row g-3">
           <div class="col-md-6">
@@ -153,8 +159,8 @@
       </div>
       <div class="col-lg-5">
         <div class="glass-card p-4 border-gold">
-          <h5 class="text-gold fw-bold mb-3 font-serif"><i class="fas fa-check-circle me-2"></i> Corporate Perks</h5>
-          <ul class="list-unstyled text-light small mb-0">
+          <h5 class="text-white fw-bold mb-3 font-serif"><i class="fas fa-check-circle me-2"></i> Corporate Perks</h5>
+          <ul class="list-unstyled text-white small mb-0">
             <li class="mb-3"><i class="fas fa-shield-alt text-gold me-2"></i> CAC Registered &amp; SCUML Compliant</li>
             <li class="mb-3"><i class="fas fa-bolt text-gold me-2"></i> 24/7 Power &amp; Starlink High-Speed Internet</li>
             <li class="mb-3"><i class="fas fa-file-invoice text-gold me-2"></i> Consolidated Billing &amp; Official Receipts</li>

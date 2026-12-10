@@ -21,7 +21,7 @@
               
               <!-- Property Image with Price / Status Badge Overlay -->
               <div class="room-card-img-wrapper position-relative">
-                <img src="{{ url_for('static', filename=item.cover_image) if not item.cover_image.startswith('http') else item.cover_image }}" alt="{{ item.display_title }}">
+                <img src="{{ url_for('static', filename=item.cover_image) if not item.cover_image.startswith('http') else item.cover_image }}" alt="{{ item.display_title }}" onerror="this.onerror=null;this.src='{{ url_for('static', filename='images/apartments/default.jpg') }}';">
                 
                 <!-- Premium Badge Overlay Top-Right -->
                 <div class="position-absolute top-0 end-0 m-3 z-2">

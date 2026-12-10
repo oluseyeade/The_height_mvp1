@@ -1452,6 +1452,188 @@ class RoomGalleryManagementTestCase(unittest.TestCase):
         self.assertIsNone(Apartment.query.filter_by(title='Nine Image Property Rejected').first())
         self.assertIn('at most 8 images', r_sa_9.get_data(as_text=True).lower())
 
+    def test_10_lightbox_and_mobile_gallery_no_empty_src_and_per_slide_fallback(self):
+        import re
+        import subprocess
+
+        self._login(self.admin_ok)
+        r_up = self._upload_via_route(
+            self.room_a.apartment_id,
+            [
+                (io.BytesIO(_make_image_bytes(color=(10, 40, 180))), 'slide1.jpg'),
+                (io.BytesIO(_make_image_bytes(color=(40, 180, 60))), 'slide2.jpg'),
+                (io.BytesIO(_make_image_bytes(color=(180, 90, 20))), 'slide3.jpg'),
+            ],
+            is_published='1'
+        )
+        self.assertEqual(r_up.status_code, 200)
+        self._logout()
+
+        resp = self.client.get(f'/apartments/{self.room_a.apartment_id}')
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+
+        lb_match = re.search(r'<img\s+id="lightboxImg"[^>]+>', html)
+        mb_match = re.search(r'<img\s+id="mobileGalleryImg"[^>]+>', html)
+        self.assertIsNotNone(lb_match)
+        self.assertIsNotNone(mb_match)
+        lb_tag = lb_match.group(0)
+        mb_tag = mb_match.group(0)
+
+        self.assertNotIn('src=""', lb_tag)
+        self.assertIn('src="/apartments/images/', lb_tag)
+        self.assertNotIn('this.onerror=null', lb_tag)
+        self.assertNotIn('this.onerror=null', mb_tag)
+
+        # Extract the DOMContentLoaded script block from detail.html
+        scripts = re.findall(r'<script>(.*?)</script>', html, re.S)
+        gallery_script = next((s for s in scripts if 'assignGalleryImageSrc' in s), None)
+        self.assertIsNotNone(gallery_script)
+
+        # Verify Node runtime slide navigation & per-slide fallback recovery
+        node_test = """
+const assert = require('assert');
+function makeClassList(init = []) {
+  const s = new Set(init);
+  return {
+    add: (...c) => c.forEach(x => s.add(x)),
+    remove: (...c) => c.forEach(x => s.delete(x)),
+    toggle: (c, force) => force === undefined ? (s.has(c) ? s.delete(c) : s.add(c)) : (force ? s.add(c) : s.delete(c)),
+    contains: c => s.has(c),
+  };
+}
+function makeImg(initialSrc) {
+  const el = {
+    src: initialSrc,
+    alt: '',
+    dataset: {},
+    classList: makeClassList(),
+    listeners: {},
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+    triggerError() {
+      if (!this.dataset.fallbackApplied) {
+        this.dataset.fallbackApplied = '1';
+        this.src = '/static/images/apartments/default.jpg';
+      }
+    }
+  };
+  return el;
+}
+function makeEl(id, extra = {}) {
+  return Object.assign({
+    id,
+    value: '',
+    min: '',
+    textContent: '',
+    innerHTML: '',
+    disabled: false,
+    classList: makeClassList(id === 'galleryLightboxModal' ? ['d-none'] : []),
+    listeners: {},
+    dataset: {},
+    attributes: {},
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+    click() { (this.listeners['click'] || []).forEach(fn => fn.call(this, { stopPropagation() {} })); },
+    getAttribute(k) { return this.attributes[k] || null; },
+    focus() {},
+    scrollIntoView() {},
+  }, extra);
+}
+const urls = Array.from(HTML_URLS);
+const lightboxImg = makeImg(urls[0]);
+const mobileImg = makeImg(urls[0]);
+const elems = {
+  galleryLightboxModal: makeEl('galleryLightboxModal'),
+  lightboxImg,
+  mobileGalleryImg: mobileImg,
+  lightboxCounter: makeEl('lightboxCounter'),
+  lightboxCategory: makeEl('lightboxCategory'),
+  lightboxCaption: makeEl('lightboxCaption'),
+  mobileGalleryCounter: makeEl('mobileGalleryCounter'),
+  lightboxPrevBtn: makeEl('lightboxPrevBtn'),
+  lightboxNextBtn: makeEl('lightboxNextBtn'),
+  mobilePrevBtn: makeEl('mobilePrevBtn'),
+  mobileNextBtn: makeEl('mobileNextBtn'),
+  lightboxCloseBtn: makeEl('lightboxCloseBtn'),
+  lightboxStage: makeEl('lightboxStage'),
+  lightboxGridView: makeEl('lightboxGridView'),
+  lightboxFilmstrip: makeEl('lightboxFilmstrip'),
+  lightboxGridToggleBtn: makeEl('lightboxGridToggleBtn'),
+  lightboxGridToggleLabel: makeEl('lightboxGridToggleLabel'),
+};
+const tile0 = makeEl('tile0', { attributes: { 'data-open-lightbox': '0' } });
+let domReadyCb = null;
+global.document = {
+  body: { style: {} },
+  activeElement: null,
+  getElementById: id => elems[id] || null,
+  querySelectorAll: sel => {
+    if (sel === '[data-open-lightbox]') return [tile0];
+    if (sel === '.tha-mobile-thumb') return [];
+    if (sel === '.tha-lightbox-thumb') return [];
+    if (sel === '[data-grid-index]') return [];
+    return [];
+  },
+  addEventListener: (ev, fn) => { if (ev === 'DOMContentLoaded') domReadyCb = fn; }
+};
+global.Image = function() { return { src: '' }; };
+"""
+        urls = re.findall(r'url:\s*"([^"]+)"', gallery_script)
+        self.assertEqual(len(urls), 3)
+        node_script = (
+            node_test.replace('HTML_URLS', __import__('json').dumps(urls))
+            + "\n"
+            + gallery_script
+            + """
+domReadyCb();
+assert.strictEqual(lightboxImg.src, urls[0]);
+assert.strictEqual(mobileImg.src, urls[0]);
+
+// Open slide 0 -> simulate failure -> falls back once to default.jpg without looping
+tile0.click();
+assert.strictEqual(elems.galleryLightboxModal.classList.contains('d-none'), false);
+lightboxImg.triggerError();
+assert.strictEqual(lightboxImg.src, '/static/images/apartments/default.jpg');
+assert.strictEqual(lightboxImg.dataset.fallbackApplied, '1');
+lightboxImg.src = '/broken-fallback.jpg';
+lightboxImg.triggerError(); // must not loop when fallbackApplied already set
+assert.strictEqual(lightboxImg.src, '/broken-fallback.jpg');
+
+// Next to slide 1 clears fallbackApplied and loads slide 1 URL cleanly
+elems.lightboxNextBtn.click();
+assert.strictEqual(lightboxImg.dataset.fallbackApplied, undefined);
+assert.strictEqual(lightboxImg.src, urls[1]);
+assert.strictEqual(elems.lightboxCounter.textContent, '2 / 3');
+
+// Next to slide 2 -> fails -> falls back, then Prev back to slide 1 restores slide 1 URL
+elems.lightboxNextBtn.click();
+assert.strictEqual(lightboxImg.src, urls[2]);
+lightboxImg.triggerError();
+assert.strictEqual(lightboxImg.src, '/static/images/apartments/default.jpg');
+elems.lightboxPrevBtn.click();
+assert.strictEqual(lightboxImg.dataset.fallbackApplied, undefined);
+assert.strictEqual(lightboxImg.src, urls[1]);
+
+// Mobile gallery Next (from shared currentIndex=1 -> 2) / Prev (2 -> 1) also recovers per-slide fallback cleanly
+mobileImg.triggerError();
+assert.strictEqual(mobileImg.src, '/static/images/apartments/default.jpg');
+elems.mobileNextBtn.click();
+assert.strictEqual(mobileImg.dataset.fallbackApplied, undefined);
+assert.strictEqual(mobileImg.src, urls[2]);
+elems.mobilePrevBtn.click();
+assert.strictEqual(mobileImg.src, urls[1]);
+console.log('LIGHTBOX_MOBILE_RECOVERY_OK');
+"""
+        )
+        proc = subprocess.run(
+            ['node', '-e', node_script],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, f"Node failed: {proc.stderr}\n{proc.stdout}")
+        self.assertIn('LIGHTBOX_MOBILE_RECOVERY_OK', proc.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

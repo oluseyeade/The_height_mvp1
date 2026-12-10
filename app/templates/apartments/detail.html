@@ -398,7 +398,7 @@
             <img id="mobileGalleryImg"
                  src="{{ gallery_imgs[0].public_url }}"
                  alt="{{ gallery_imgs[0].caption or apartment.display_title }}"
-                 onerror="this.onerror=null;this.src='{{ fallback_img_url }}';">
+                 onerror="if(!this.dataset.fallbackApplied){this.dataset.fallbackApplied='1';this.src='{{ fallback_img_url }}';}">
 
             {% if img_count > 1 %}
               <button type="button" id="mobilePrevBtn" class="btn btn-dark btn-sm rounded-circle position-absolute top-50 start-0 translate-middle-y ms-2 border border-gold" style="width:36px;height:36px;" aria-label="Previous photograph">
@@ -698,7 +698,7 @@
     </button>
     {% endif %}
     <div class="text-center">
-      <img id="lightboxImg" src="" alt="{{ apartment.display_title }}" onerror="this.onerror=null;this.src='{{ fallback_img_url }}';">
+      <img id="lightboxImg" src="{{ gallery_imgs[0].public_url }}" alt="{{ apartment.display_title }}" onerror="if(!this.dataset.fallbackApplied){this.dataset.fallbackApplied='1';this.src='{{ fallback_img_url }}';}">
       <div id="lightboxCaption" class="small text-light opacity-75 mt-2"></div>
     </div>
   </div>
@@ -1055,14 +1055,25 @@
       }
     }
 
+    function assignGalleryImageSrc(imgEl, item) {
+      if (!imgEl || !item) return;
+      delete imgEl.dataset.fallbackApplied;
+      imgEl.alt = item.caption || item.category || '';
+      if (!item.url) {
+        imgEl.dataset.fallbackApplied = '1';
+        imgEl.src = fallbackUrl;
+        return;
+      }
+      imgEl.src = item.url;
+    }
+
     function renderPhoto(index) {
       if (totalImages <= 0) return;
       currentIndex = ((index % totalImages) + totalImages) % totalImages;
       var item = galleryPhotos[currentIndex];
 
       if (mobileImg) {
-        mobileImg.src = item.url;
-        mobileImg.alt = item.caption || item.category;
+        assignGalleryImageSrc(mobileImg, item);
       }
       if (mobileCounter) mobileCounter.textContent = (currentIndex + 1) + ' / ' + totalImages;
       mobileThumbs.forEach(function(t, idx) {
@@ -1073,8 +1084,7 @@
       });
 
       if (lightboxImg) {
-        lightboxImg.src = item.url;
-        lightboxImg.alt = item.caption || item.category;
+        assignGalleryImageSrc(lightboxImg, item);
       }
       if (lightboxCounter) lightboxCounter.textContent = (currentIndex + 1) + ' / ' + totalImages;
       if (lightboxCategory) lightboxCategory.textContent = item.category;
