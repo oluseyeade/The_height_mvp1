@@ -574,8 +574,10 @@ def init_admin_routes(app):
             return _apply_no_store_headers(make_response(redirect(url_for('admin_panel.admin_login'))))
 
         # Session fixation hardening: purge all pre-authentication session state before login_user()
+        from app import stamp_superadmin_auth_session
         session.clear()
         login_user(fresh_user)
+        stamp_superadmin_auth_session(session)
         flash('Google Authenticator enrolled successfully. Save your 8 single-use recovery codes now — they will not be shown again.', 'success')
         return _apply_no_store_headers(make_response(render_template(
             'admin_panel/superadmin_totp_recovery_codes.html',
@@ -615,8 +617,10 @@ def init_admin_routes(app):
                     return _apply_no_store_headers(make_response(redirect(url_for('admin_panel.admin_login'))))
 
                 # Session fixation hardening: purge all pre-authentication session state before login_user()
+                from app import stamp_superadmin_auth_session
                 session.clear()
                 login_user(fresh_user)
+                stamp_superadmin_auth_session(session)
                 flash(f'Welcome, {fresh_user.full_name}! Super Admin three-layer MFA session verified.', 'success')
                 return _apply_no_store_headers(make_response(redirect(url_for('superadmin_panel.dashboard'))))
 
@@ -658,8 +662,10 @@ def init_admin_routes(app):
                     return _apply_no_store_headers(make_response(redirect(url_for('admin_panel.admin_login'))))
 
                 # Session fixation hardening: purge all pre-authentication session state before login_user()
+                from app import stamp_superadmin_auth_session
                 session.clear()
                 login_user(fresh_user)
+                stamp_superadmin_auth_session(session)
                 flash(
                     f'Welcome, {fresh_user.full_name}! Single-use recovery code accepted. '
                     'Visit Authenticator Management if you need to replace your authenticator device.',

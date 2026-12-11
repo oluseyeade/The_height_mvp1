@@ -349,6 +349,8 @@ def init_auth_routes(app):
     @app.route('/auth/logout', endpoint='auth.logout')
     @login_required
     def logout():
+        from app import clear_superadmin_auth_session
+        clear_superadmin_auth_session()
         logout_user()
         flash('You have been logged out.', 'info')
         return redirect(url_for('public.index'))

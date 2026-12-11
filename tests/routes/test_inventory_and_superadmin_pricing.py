@@ -65,6 +65,9 @@ class InventoryAndSuperAdminPricingTestCase(unittest.TestCase):
             sess.clear()
             sess['_user_id'] = str(user.user_id)
             sess['_fresh'] = True
+            if getattr(user, 'is_superadmin', False):
+                from app import stamp_superadmin_auth_session
+                stamp_superadmin_auth_session(sess)
 
     def test_01_only_two_apartment_types_presented_with_white_text_gold_address_and_no_unit_counts(self):
         self.assertEqual(len(self.units_3br), 2)

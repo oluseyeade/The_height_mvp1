@@ -175,6 +175,9 @@ class TestPhase2TrackACorrectivePass(unittest.TestCase):
             sess.clear()
             sess['_user_id'] = str(user.user_id)
             sess['_fresh'] = True
+            if getattr(user, 'is_superadmin', False):
+                from app import stamp_superadmin_auth_session
+                stamp_superadmin_auth_session(sess)
 
     def _create_booking(self, apt_id=None, day_offset=10, nights=2, email='guest@example.com', referral_code=None):
         apt = Apartment.query.get(apt_id) if apt_id else Apartment.query.first()

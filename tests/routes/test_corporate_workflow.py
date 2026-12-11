@@ -206,6 +206,9 @@ class CorporateBookingWorkflowTestCase(unittest.TestCase):
             sess.clear()
             sess['_user_id'] = str(user.user_id)
             sess['_fresh'] = True
+            if getattr(user, 'is_superadmin', False):
+                from app import stamp_superadmin_auth_session
+                stamp_superadmin_auth_session(sess)
 
     def _create_enquiry(self, day_offset=10, nights=4, company='Acme Oil Nigeria Ltd', assigned_to=None, quoted_amount=0.0):
         today = datetime.utcnow().date()

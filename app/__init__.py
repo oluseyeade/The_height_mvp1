@@ -1,10 +1,46 @@
+import math
 import os
 import sys
+import time
 from flask import Flask
 from config import config
 from app.extensions import db, migrate, login_manager, csrf, mail
 
 _startup_audit_logged = False
+
+SUPERADMIN_SESSION_LIFETIME_SECONDS = 21600
+SUPERADMIN_AUTH_AT_SESSION_KEY = 'superadmin_auth_at'
+
+
+def _get_superadmin_session_now():
+    """Return current Unix epoch seconds used for SuperAdmin session expiry."""
+    return float(time.time())
+
+
+def _parse_superadmin_auth_timestamp(raw_val):
+    """Parse and validate an authenticated SuperAdmin timestamp; fail closed on invalid input."""
+    if raw_val is None or isinstance(raw_val, bool):
+        return None
+    if not isinstance(raw_val, (int, float)):
+        return None
+    val = float(raw_val)
+    if not math.isfinite(val) or val <= 0:
+        return None
+    return val
+
+
+def stamp_superadmin_auth_session(sess=None):
+    """Stamp immutable Stage-3 SuperAdmin authentication timestamp in signed Flask session."""
+    from flask import session as flask_session
+    target_session = sess if sess is not None else flask_session
+    target_session[SUPERADMIN_AUTH_AT_SESSION_KEY] = _get_superadmin_session_now()
+
+
+def clear_superadmin_auth_session(sess=None):
+    """Remove SuperAdmin authentication timestamp from Flask session."""
+    from flask import session as flask_session
+    target_session = sess if sess is not None else flask_session
+    target_session.pop(SUPERADMIN_AUTH_AT_SESSION_KEY, None)
 
 
 def _is_cli_execution():
@@ -243,6 +279,75 @@ def create_app(config_name=None):
                     session.pop('referral_code', None)
             else:
                 session.pop('referral_code', None)
+
+    @app.before_request
+    def enforce_superadmin_session_expiry():
+        """Enforce an immutable 6-hour absolute session lifetime for SuperAdmin accounts."""
+        from flask import request, session, flash, redirect, url_for, jsonify, g
+        from flask_login import current_user, logout_user
+        from app.decorators import is_ajax_request, _NO_STORE_HEADERS
+
+        static_prefix = (app.static_url_path or '/static').rstrip('/')
+        if request.endpoint == 'static' or (
+            static_prefix and (request.path == static_prefix or request.path.startswith(static_prefix + '/'))
+        ):
+            return None
+
+        if not getattr(current_user, 'is_authenticated', False):
+            clear_superadmin_auth_session(session)
+            return None
+
+        role_obj = getattr(current_user, 'role', None)
+        has_superadmin_claim = SUPERADMIN_AUTH_AT_SESSION_KEY in session
+        is_superadmin_account = bool(
+            getattr(current_user, 'is_superadmin', False)
+            or getattr(current_user, 'superadmin_profile', None) is not None
+            or (role_obj is not None and getattr(role_obj, 'hierarchy_level', None) == 4)
+        )
+        if not is_superadmin_account and not has_superadmin_claim:
+            return None
+
+        now_ts = _get_superadmin_session_now()
+        auth_at = _parse_superadmin_auth_timestamp(session.get(SUPERADMIN_AUTH_AT_SESSION_KEY))
+
+        is_role_downgraded = has_superadmin_claim and not getattr(current_user, 'is_superadmin', False)
+        is_expired = (
+            auth_at is None
+            or auth_at > now_ts
+            or (now_ts - auth_at) >= SUPERADMIN_SESSION_LIFETIME_SECONDS
+        )
+        if not is_expired and not is_role_downgraded:
+            return None
+
+        logout_user()
+        session.clear()
+        g.pop('_login_user', None)
+
+        if request.endpoint == 'auth.logout':
+            flash('Your SuperAdmin session has expired. Please log in again.', 'warning')
+            resp = redirect(url_for('admin_panel.admin_login'))
+            resp.headers.update(_NO_STORE_HEADERS)
+            return resp
+
+        if request.endpoint == 'admin_panel.admin_login':
+            if request.method == 'GET':
+                flash('Your SuperAdmin session has expired. Please log in again.', 'warning')
+            return None
+
+        if is_ajax_request():
+            resp = jsonify({
+                'success': False,
+                'message': 'Your SuperAdmin session has expired. Please log in again.',
+                'redirect': url_for('admin_panel.admin_login'),
+            })
+            resp.status_code = 401
+            resp.headers.update(_NO_STORE_HEADERS)
+            return resp
+
+        flash('Your SuperAdmin session has expired. Please log in again.', 'warning')
+        resp = redirect(url_for('admin_panel.admin_login'))
+        resp.headers.update(_NO_STORE_HEADERS)
+        return resp
 
     # Context Processor for Global Persistent Booking Session, Bank Details & SEO Metadata
     @app.context_processor

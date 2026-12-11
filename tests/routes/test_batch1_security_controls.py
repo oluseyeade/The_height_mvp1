@@ -145,6 +145,9 @@ class Batch1SecurityControlsTestCase(unittest.TestCase):
             sess.clear()
             sess['_user_id'] = str(user.user_id)
             sess['_fresh'] = True
+            if getattr(user, 'is_superadmin', False):
+                from app import stamp_superadmin_auth_session
+                stamp_superadmin_auth_session(sess)
 
     def _logout(self):
         from flask import g

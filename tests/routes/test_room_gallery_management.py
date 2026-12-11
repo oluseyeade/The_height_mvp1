@@ -160,6 +160,11 @@ class RoomGalleryManagementTestCase(unittest.TestCase):
         with self.client.session_transaction() as sess:
             sess['_user_id'] = str(user.user_id)
             sess['_fresh'] = True
+            if getattr(user, 'is_superadmin', False):
+                from app import stamp_superadmin_auth_session
+                stamp_superadmin_auth_session(sess)
+            else:
+                sess.pop('superadmin_auth_at', None)
 
     def _logout(self):
         from flask import g

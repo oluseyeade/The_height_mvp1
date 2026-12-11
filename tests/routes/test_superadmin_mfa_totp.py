@@ -1450,6 +1450,459 @@ console.log(JSON.stringify({
             self.assertNotIn('2fa_pending_stage', sess)
             self.assertNotIn('_user_id', sess)
 
+    # ------------------------------------------------------------------
+    # 7. SIX-HOUR ABSOLUTE SUPERADMIN SESSION EXPIRY TESTS
+    # ------------------------------------------------------------------
+    def test_26_superadmin_six_hour_expiry_boundary_and_fail_closed_timestamps(self):
+        from flask import g
+        from app import SUPERADMIN_SESSION_LIFETIME_SECONDS, SUPERADMIN_AUTH_AT_SESSION_KEY
+
+        self.assertEqual(SUPERADMIN_SESSION_LIFETIME_SECONDS, 21600)
+
+        secret, _, _ = self._enrol_superadmin_full_flow(self.superadmin, 'SuperStrongPass2026!')
+        self.assertTrue(bool(secret))
+
+        with self.client.session_transaction() as sess:
+            auth_at = sess.get(SUPERADMIN_AUTH_AT_SESSION_KEY)
+            self.assertEqual(sess.get('_user_id'), str(self.superadmin.user_id))
+        self.assertIsInstance(auth_at, (int, float))
+        self.assertGreater(auth_at, 0)
+
+        # Before 6 hours (1 second before boundary) -> allowed (uses real time.time patching too)
+        with patch('time.time', return_value=auth_at + 21599):
+            r_before = self.client.get('/superadmin/', follow_redirects=False)
+            self.assertEqual(r_before.status_code, 200)
+
+        # Exactly at 6 hours -> expired, session invalidated, redirected to admin_login
+        with patch('time.time', return_value=auth_at + 21600):
+            r_exact = self.client.get('/superadmin/', follow_redirects=False)
+            self.assertEqual(r_exact.status_code, 302)
+            self.assertIn('/admin/login', r_exact.headers['Location'])
+            self.assertNotIn('/auth/login', r_exact.headers['Location'])
+
+        with self.client.session_transaction() as sess:
+            self.assertNotIn('_user_id', sess)
+            self.assertNotIn(SUPERADMIN_AUTH_AT_SESSION_KEY, sess)
+
+        # Subsequent request after expiry to another protected SuperAdmin route stays denied
+        r_after = self.client.get('/superadmin/admins', follow_redirects=False)
+        self.assertEqual(r_after.status_code, 302)
+
+        # Test > 6 hours (auth_at + 21601) explicitly on a valid session
+        g.pop('_login_user', None)
+        with self.client.session_transaction() as sess:
+            sess['_user_id'] = str(self.superadmin.user_id)
+            sess['_fresh'] = True
+            sess[SUPERADMIN_AUTH_AT_SESSION_KEY] = auth_at
+        with patch('time.time', return_value=auth_at + 21601):
+            r_past = self.client.get('/superadmin/admins', follow_redirects=False)
+            self.assertEqual(r_past.status_code, 302)
+            self.assertIn('/admin/login', r_past.headers['Location'])
+
+        # Fail closed on missing, invalid, boolean, non-positive, and future timestamps
+        bad_timestamps = [
+            ('missing', None, True),
+            ('invalid_str', 'not-a-timestamp', False),
+            ('bool_true', True, False),
+            ('zero', 0, False),
+            ('negative', -500, False),
+            ('future', time.time() + 120, False),
+        ]
+        for label, bad_val, omit_key in bad_timestamps:
+            g.pop('_login_user', None)
+            c_bad = self.app.test_client()
+            with c_bad.session_transaction() as sess:
+                sess.clear()
+                sess['_user_id'] = str(self.superadmin.user_id)
+                sess['_fresh'] = True
+                if not omit_key:
+                    sess[SUPERADMIN_AUTH_AT_SESSION_KEY] = bad_val
+            r_bad = c_bad.get('/superadmin/', follow_redirects=False)
+            self.assertEqual(r_bad.status_code, 302, f'Expected fail-closed redirect for {label}')
+            self.assertIn('/admin/login', r_bad.headers['Location'])
+            with c_bad.session_transaction() as sess:
+                self.assertNotIn('_user_id', sess, f'Session must clear for {label}')
+                self.assertNotIn(SUPERADMIN_AUTH_AT_SESSION_KEY, sess)
+
+        # Status change (suspended) or role downgrade mid-session MUST NOT bypass expiry guard
+        g.pop('_login_user', None)
+        c_susp = self.app.test_client()
+        with c_susp.session_transaction() as sess:
+            sess.clear()
+            sess['_user_id'] = str(self.superadmin.user_id)
+            sess['_fresh'] = True
+            sess[SUPERADMIN_AUTH_AT_SESSION_KEY] = auth_at
+        self.superadmin.status = 'suspended'
+        db.session.commit()
+        try:
+            with patch('app._get_superadmin_session_now', return_value=auth_at + 21600):
+                r_susp_exp = c_susp.get('/superadmin/', follow_redirects=False)
+                self.assertEqual(r_susp_exp.status_code, 302)
+                self.assertIn('/admin/login', r_susp_exp.headers['Location'])
+            with c_susp.session_transaction() as sess:
+                self.assertNotIn('_user_id', sess)
+        finally:
+            self.superadmin.status = 'active'
+            db.session.commit()
+
+        # Role downgrade mid-session with superadmin_auth_at immediately revokes session
+        g.pop('_login_user', None)
+        c_downgrade = self.app.test_client()
+        with c_downgrade.session_transaction() as sess:
+            sess.clear()
+            sess['_user_id'] = str(self.superadmin.user_id)
+            sess['_fresh'] = True
+            sess[SUPERADMIN_AUTH_AT_SESSION_KEY] = auth_at
+        self.superadmin.role_id = self.r_cust.role_id
+        db.session.commit()
+        try:
+            with patch('app._get_superadmin_session_now', return_value=auth_at + 60):
+                r_down = c_downgrade.get('/auth/profile', follow_redirects=False)
+                self.assertEqual(r_down.status_code, 302)
+                self.assertIn('/admin/login', r_down.headers['Location'])
+            with c_downgrade.session_transaction() as sess:
+                self.assertNotIn('_user_id', sess)
+        finally:
+            self.superadmin.role_id = self.r_super.role_id
+            db.session.commit()
+
+    def test_27_superadmin_activity_ajax_tabs_and_reauth_never_extend_deadline(self):
+        from flask import g
+        from app import SUPERADMIN_AUTH_AT_SESSION_KEY
+
+        secret, _, _ = self._enrol_superadmin_full_flow(self.superadmin, 'SuperStrongPass2026!')
+        self.client.get('/auth/logout')
+        SuperadminOTP.query.filter_by(user_id=self.superadmin.user_id).delete()
+        cred = SuperadminTOTPCredential.query.filter_by(user_id=self.superadmin.user_id).first()
+        cred.last_accepted_counter = int(cred.last_accepted_counter) - 1
+        db.session.commit()
+
+        # Stage 1 -> Stage 2 -> Stage 3 TOTP verify
+        self._login_stage1_and_stage2(self.superadmin.email, 'SuperStrongPass2026!')
+        code = pyotp.TOTP(secret, digits=6, interval=30).now()
+        r_verify = self.client.post('/admin/superadmin/totp/verify', data={'totp_code': code}, follow_redirects=False)
+        self.assertEqual(r_verify.status_code, 302)
+        cookie_obj = self.client.get_cookie('session')
+        self.assertIsNotNone(cookie_obj)
+        captured_cookie = cookie_obj.value
+        self.assertTrue(bool(captured_cookie))
+
+        with self.client.session_transaction() as sess:
+            initial_auth_at = sess.get(SUPERADMIN_AUTH_AT_SESSION_KEY)
+        self.assertIsInstance(initial_auth_at, (int, float))
+
+        # 1. Repeated dashboard and admin page requests at +1h and +3h must not reset timestamp
+        for offset in (3600, 10800):
+            with patch('app._get_superadmin_session_now', return_value=initial_auth_at + offset):
+                self.assertEqual(self.client.get('/superadmin/').status_code, 200)
+                self.assertEqual(self.client.get('/superadmin/admins').status_code, 200)
+                self.assertEqual(self.client.get('/admin/').status_code, 200)
+            with self.client.session_transaction() as sess:
+                self.assertEqual(sess.get(SUPERADMIN_AUTH_AT_SESSION_KEY), initial_auth_at)
+
+        # 2. AJAX activity and second tab client sharing the session cookie must not reset timestamp
+        tab2_client = self.app.test_client()
+        tab2_client.set_cookie('session', captured_cookie)
+        with patch('app._get_superadmin_session_now', return_value=initial_auth_at + 14400):
+            r_ajax_ok = self.client.get(
+                '/superadmin/',
+                headers={'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+                follow_redirects=False,
+            )
+            self.assertEqual(r_ajax_ok.status_code, 200)
+            g.pop('_login_user', None)
+            r_tab2_ok = tab2_client.get('/superadmin/security/mfa', follow_redirects=False)
+            self.assertEqual(r_tab2_ok.status_code, 200)
+        with self.client.session_transaction() as sess:
+            self.assertEqual(sess.get(SUPERADMIN_AUTH_AT_SESSION_KEY), initial_auth_at)
+
+        # 3. In-session MFA re-verification (/superadmin/security/mfa/recovery-codes/regenerate) must NOT reset deadline
+        captured_reauth, fake_send = self._capture_email_send()
+
+        SuperadminOTP.query.filter_by(user_id=self.superadmin.user_id).delete()
+        cred = SuperadminTOTPCredential.query.filter_by(user_id=self.superadmin.user_id).first()
+        cred.last_accepted_counter = int(cred.last_accepted_counter) - 1
+        db.session.commit()
+
+        g.pop('_login_user', None)
+        with patch('app.services.EmailService.send_email', side_effect=fake_send):
+            r_req_otp = self.client.post(
+                '/superadmin/security/mfa/request-otp',
+                data={'current_password': 'SuperStrongPass2026!'},
+                follow_redirects=False,
+            )
+        self.assertEqual(r_req_otp.status_code, 302)
+        self.assertEqual(len(captured_reauth), 1)
+
+        reauth_ts = initial_auth_at + 18000
+        reauth_totp = pyotp.TOTP(secret, digits=6, interval=30).now()
+        with patch('app._get_superadmin_session_now', return_value=reauth_ts):
+            r_regen = self.client.post(
+                '/superadmin/security/mfa/recovery-codes/regenerate',
+                data={
+                    'current_password': 'SuperStrongPass2026!',
+                    'email_otp': captured_reauth[0]['otp'],
+                    'current_totp': reauth_totp,
+                },
+                follow_redirects=False,
+            )
+        self.assertEqual(r_regen.status_code, 200)
+        with self.client.session_transaction() as sess:
+            self.assertEqual(
+                sess.get(SUPERADMIN_AUTH_AT_SESSION_KEY),
+                initial_auth_at,
+                'In-session MFA management re-verification must not extend the 6-hour deadline',
+            )
+
+        # 4. At initial_auth_at + 21600, all tabs and captured pre-expiry cookie expire
+        with patch('app._get_superadmin_session_now', return_value=initial_auth_at + 21600):
+            r_exp_main = self.client.get('/superadmin/', follow_redirects=False)
+            self.assertEqual(r_exp_main.status_code, 302)
+            self.assertIn('/admin/login', r_exp_main.headers['Location'])
+
+            g.pop('_login_user', None)
+            replay_client = self.app.test_client()
+            replay_client.set_cookie('session', captured_cookie)
+            r_exp_replay = replay_client.get('/superadmin/', follow_redirects=False)
+            self.assertEqual(r_exp_replay.status_code, 302)
+            self.assertIn('/admin/login', r_exp_replay.headers['Location'])
+
+    def test_28_superadmin_expiry_browser_ajax_logout_and_fresh_relogin(self):
+        from flask import g
+        from app import SUPERADMIN_AUTH_AT_SESSION_KEY
+
+        secret, _, _ = self._enrol_superadmin_full_flow(self.superadmin, 'SuperStrongPass2026!')
+        with self.client.session_transaction() as sess:
+            auth_at = sess.get(SUPERADMIN_AUTH_AT_SESSION_KEY)
+        self.assertIsNotNone(auth_at)
+
+        # AJAX request after expiry -> HTTP 401 with JSON message & redirect to admin_panel.admin_login
+        with patch('app._get_superadmin_session_now', return_value=auth_at + 21600):
+            r_ajax = self.client.get(
+                '/superadmin/admins',
+                headers={'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+                follow_redirects=False,
+            )
+            self.assertEqual(r_ajax.status_code, 401)
+            payload = r_ajax.get_json()
+            self.assertIsNotNone(payload)
+            self.assertFalse(payload.get('success'))
+            self.assertIn('expired', payload.get('message', '').lower())
+            self.assertIn('/admin/login', payload.get('redirect', ''))
+
+        # Browser GET to /admin/login when carrying an expired cookie must render 200 without redirect loop
+        g.pop('_login_user', None)
+        with self.client.session_transaction() as sess:
+            sess['_user_id'] = str(self.superadmin.user_id)
+            sess['_fresh'] = True
+            sess[SUPERADMIN_AUTH_AT_SESSION_KEY] = auth_at
+        with patch('app._get_superadmin_session_now', return_value=auth_at + 21605):
+            r_login_get = self.client.get('/admin/login', follow_redirects=False)
+            self.assertEqual(r_login_get.status_code, 200)
+
+        # Expired SuperAdmin hitting /auth/logout must cleanly redirect without loop
+        g.pop('_login_user', None)
+        with self.client.session_transaction() as sess:
+            sess['_user_id'] = str(self.superadmin.user_id)
+            sess['_fresh'] = True
+            sess[SUPERADMIN_AUTH_AT_SESSION_KEY] = auth_at
+        with patch('app._get_superadmin_session_now', return_value=auth_at + 21605):
+            r_logout_exp = self.client.get('/auth/logout', follow_redirects=False)
+            self.assertEqual(r_logout_exp.status_code, 302)
+            self.assertIn('/admin/login', r_logout_exp.headers['Location'])
+
+        # Fresh full SuperAdmin MFA re-login issues a brand-new 6-hour deadline
+        SuperadminOTP.query.filter_by(user_id=self.superadmin.user_id).delete()
+        cred = SuperadminTOTPCredential.query.filter_by(user_id=self.superadmin.user_id).first()
+        cred.last_accepted_counter = int(cred.last_accepted_counter) - 1
+        db.session.commit()
+
+        self._login_stage1_and_stage2(self.superadmin.email, 'SuperStrongPass2026!')
+        new_code = pyotp.TOTP(secret, digits=6, interval=30).now()
+        with patch('app._get_superadmin_session_now', return_value=auth_at + 22000):
+            r_relogin = self.client.post('/admin/superadmin/totp/verify', data={'totp_code': new_code}, follow_redirects=False)
+            self.assertEqual(r_relogin.status_code, 302)
+            self.assertIn('/superadmin/', r_relogin.headers['Location'])
+        with self.client.session_transaction() as sess:
+            new_auth_at = sess.get(SUPERADMIN_AUTH_AT_SESSION_KEY)
+            self.assertEqual(new_auth_at, auth_at + 22000)
+
+        # Accessible again under the fresh 6-hour period (e.g. +5h into new session)
+        with patch('app._get_superadmin_session_now', return_value=new_auth_at + 18000):
+            self.assertEqual(self.client.get('/superadmin/').status_code, 200)
+
+        # Explicit logout removes superadmin_auth_at
+        r_out = self.client.get('/auth/logout', follow_redirects=False)
+        self.assertEqual(r_out.status_code, 302)
+        with self.client.session_transaction() as sess:
+            self.assertNotIn(SUPERADMIN_AUTH_AT_SESSION_KEY, sess)
+            self.assertNotIn('_user_id', sess)
+
+    def test_29_all_three_stage3_auth_pathways_stamp_and_failed_auth_does_not(self):
+        from app import SUPERADMIN_AUTH_AT_SESSION_KEY
+
+        # Failed Stage 1 password check does not stamp
+        r_bad_pw = self.client.post(
+            '/admin/login',
+            data={'email': self.superadmin.email, 'password': 'WrongPassword!'},
+            follow_redirects=False,
+        )
+        self.assertEqual(r_bad_pw.status_code, 200)
+        with self.client.session_transaction() as sess:
+            self.assertNotIn(SUPERADMIN_AUTH_AT_SESSION_KEY, sess)
+            self.assertNotIn('_user_id', sess)
+
+        # Stage 1 -> Stage 2 -> Stage 3a: Enrol Confirm
+        captured, fake_send = self._capture_email_send()
+
+        with patch('app.services.EmailService.send_email', side_effect=fake_send):
+            r1 = self.client.post('/admin/login', data={'email': self.superadmin.email, 'password': 'SuperStrongPass2026!'}, follow_redirects=False)
+        self.assertEqual(r1.status_code, 302)
+        with self.client.session_transaction() as sess:
+            self.assertNotIn(SUPERADMIN_AUTH_AT_SESSION_KEY, sess, 'Stage 1 must not stamp superadmin_auth_at')
+
+        r2 = self.client.post('/admin/superadmin/2fa/verify', data={'otp_code': captured[-1]['otp']}, follow_redirects=False)
+        self.assertEqual(r2.status_code, 302)
+        with self.client.session_transaction() as sess:
+            self.assertNotIn(SUPERADMIN_AUTH_AT_SESSION_KEY, sess, 'Stage 2 Email OTP must not stamp superadmin_auth_at')
+
+        r_enrol_page = self.client.get('/admin/superadmin/totp/enrol')
+        key_match = re.search(r'<code[^>]*>([A-Z2-7]{32})</code>', r_enrol_page.get_data(as_text=True))
+        secret = key_match.group(1)
+
+        # Failed TOTP enrolment confirmation does not stamp
+        r_bad_enrol = self.client.post('/admin/superadmin/totp/enrol/confirm', data={'totp_code': '000000'}, follow_redirects=False)
+        self.assertEqual(r_bad_enrol.status_code, 302)
+        with self.client.session_transaction() as sess:
+            self.assertNotIn(SUPERADMIN_AUTH_AT_SESSION_KEY, sess)
+            self.assertNotIn('_user_id', sess)
+
+        # Valid Enrol Confirm stamps superadmin_auth_at
+        enrol_code = pyotp.TOTP(secret).now()
+        r_enrol_ok = self.client.post('/admin/superadmin/totp/enrol/confirm', data={'totp_code': enrol_code}, follow_redirects=False)
+        self.assertEqual(r_enrol_ok.status_code, 200)
+        recovery_codes = re.findall(r'\b[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}\b', r_enrol_ok.get_data(as_text=True))
+        self.assertEqual(len(recovery_codes), 8)
+        with self.client.session_transaction() as sess:
+            self.assertIn(SUPERADMIN_AUTH_AT_SESSION_KEY, sess)
+            self.assertEqual(sess.get('_user_id'), str(self.superadmin.user_id))
+
+        # Logout & Stage 3b: Recovery Authentication
+        self.client.get('/auth/logout')
+        SuperadminOTP.query.filter_by(user_id=self.superadmin.user_id).delete()
+        db.session.commit()
+        self._login_stage1_and_stage2(self.superadmin.email, 'SuperStrongPass2026!')
+
+        # Failed recovery does not stamp
+        r_bad_rec = self.client.post('/admin/superadmin/totp/recovery', data={'recovery_code': 'AAAA-BBBB-CCCC'}, follow_redirects=False)
+        self.assertEqual(r_bad_rec.status_code, 302)
+        with self.client.session_transaction() as sess:
+            self.assertNotIn(SUPERADMIN_AUTH_AT_SESSION_KEY, sess)
+            self.assertNotIn('_user_id', sess)
+
+        # Valid recovery stamps superadmin_auth_at
+        r_rec_ok = self.client.post('/admin/superadmin/totp/recovery', data={'recovery_code': recovery_codes[0]}, follow_redirects=False)
+        self.assertEqual(r_rec_ok.status_code, 302)
+        self.assertIn('/superadmin/', r_rec_ok.headers['Location'])
+        with self.client.session_transaction() as sess:
+            self.assertIn(SUPERADMIN_AUTH_AT_SESSION_KEY, sess)
+            self.assertEqual(sess.get('_user_id'), str(self.superadmin.user_id))
+
+        # Logout & Stage 3c: TOTP Verify
+        self.client.get('/auth/logout')
+        SuperadminOTP.query.filter_by(user_id=self.superadmin.user_id).delete()
+        cred = SuperadminTOTPCredential.query.filter_by(user_id=self.superadmin.user_id).first()
+        cred.last_accepted_counter = int(cred.last_accepted_counter) - 1
+        db.session.commit()
+        self._login_stage1_and_stage2(self.superadmin.email, 'SuperStrongPass2026!')
+
+        r_totp_ok = self.client.post(
+            '/admin/superadmin/totp/verify',
+            data={'totp_code': pyotp.TOTP(secret).now()},
+            follow_redirects=False,
+        )
+        self.assertEqual(r_totp_ok.status_code, 302)
+        with self.client.session_transaction() as sess:
+            self.assertIn(SUPERADMIN_AUTH_AT_SESSION_KEY, sess)
+            self.assertEqual(sess.get('_user_id'), str(self.superadmin.user_id))
+
+    def test_30_customer_agent_and_ordinary_admin_sessions_unaffected_beyond_six_hours(self):
+        from flask import g
+        from app import SUPERADMIN_AUTH_AT_SESSION_KEY
+        from app.models import Agent
+
+        r_agent = Role(role_name='Agent', hierarchy_level=2, can_override=False)
+        db.session.add(r_agent)
+        db.session.flush()
+
+        agent_user = User(
+            full_name='Standard Agent',
+            email='agent.isolation@theheight.test',
+            phone='+2348000000077',
+            role_id=r_agent.role_id,
+            status='active',
+        )
+        agent_user.set_password('AgentPass2026!')
+
+        ord_admin = User(
+            full_name='Standard Admin',
+            email='admin.isolation@theheight.test',
+            phone='+2348000000088',
+            role_id=self.r_admin.role_id,
+            status='active',
+        )
+        ord_admin.set_password('AdminPass2026!')
+        db.session.add_all([agent_user, ord_admin])
+        db.session.flush()
+        db.session.add(Agent(user_id=agent_user.user_id, agent_code='THAGT99', status='active'))
+        db.session.add(Admin(user_id=ord_admin.user_id, is_active=True))
+        db.session.commit()
+
+        base_ts = time.time()
+
+        # 1. Customer session survives > 6 hours (7 hours)
+        g.pop('_login_user', None)
+        c_cust = self.app.test_client()
+        with c_cust.session_transaction() as sess:
+            sess.clear()
+            sess['_user_id'] = str(self.customer.user_id)
+            sess['_fresh'] = True
+        with patch('app._get_superadmin_session_now', return_value=base_ts + 25200):
+            r_c = c_cust.get('/auth/profile', follow_redirects=False)
+            self.assertEqual(r_c.status_code, 200)
+            with c_cust.session_transaction() as sess:
+                self.assertNotIn(SUPERADMIN_AUTH_AT_SESSION_KEY, sess)
+
+        # 2. Agent session survives > 6 hours (7 hours)
+        g.pop('_login_user', None)
+        c_agent = self.app.test_client()
+        with c_agent.session_transaction() as sess:
+            sess.clear()
+            sess['_user_id'] = str(agent_user.user_id)
+            sess['_fresh'] = True
+        with patch('app._get_superadmin_session_now', return_value=base_ts + 25200):
+            r_ag = c_agent.get('/agents/dashboard', follow_redirects=False)
+            self.assertEqual(r_ag.status_code, 200)
+            with c_agent.session_transaction() as sess:
+                self.assertNotIn(SUPERADMIN_AUTH_AT_SESSION_KEY, sess)
+
+        # 3. Ordinary Admin login via /admin/login does NOT stamp superadmin_auth_at and survives > 6 hours
+        g.pop('_login_user', None)
+        c_adm = self.app.test_client()
+        r_adm_login = c_adm.post(
+            '/admin/login',
+            data={'email': ord_admin.email, 'password': 'AdminPass2026!'},
+            follow_redirects=False,
+        )
+        self.assertEqual(r_adm_login.status_code, 302)
+        self.assertTrue(r_adm_login.headers['Location'].endswith('/admin/'))
+        with c_adm.session_transaction() as sess:
+            self.assertNotIn(SUPERADMIN_AUTH_AT_SESSION_KEY, sess)
+
+        with patch('app._get_superadmin_session_now', return_value=base_ts + 25200):
+            r_adm_dash = c_adm.get('/admin/', follow_redirects=False)
+            self.assertEqual(r_adm_dash.status_code, 200)
+
 
 if __name__ == '__main__':
     unittest.main()
